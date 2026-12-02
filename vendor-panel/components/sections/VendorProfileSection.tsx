@@ -81,10 +81,10 @@ export const VendorProfileSection: React.FC<VendorProfileSectionProps> = ({
         <div className="flex items-center gap-3">
           <button
             onClick={onToggleOnline}
-            className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-2 border transition-all cursor-pointer ${
+            className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer ${
               isOnline
-                ? 'text-emerald-700 bg-white border-slate-200 hover:bg-slate-50'
-                : 'text-slate-600 bg-white border-slate-200 hover:bg-slate-50'
+                ? 'text-emerald-700 hover:bg-slate-50'
+                : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
             <span

@@ -6,19 +6,19 @@ import {
   FaPen,
   FaCircleCheck,
   FaXmark,
-  FaSpinner,
-  FaIndianRupeeSign
+  FaSpinner
 } from 'react-icons/fa6';
 import { adminApi } from '../../lib/api';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Select, SelectOption } from '../ui/Select';
+import { TestCreditAllocation } from './TestCreditAllocation';
+import { ReturnReceiptControls } from './ReturnReceiptControls';
+import { CaseMessages } from './CaseMessages';
 
 const DISPUTE_STATUS_OPTIONS: SelectOption[] = [
   { label: 'Under Investigation', value: 'under_investigation' },
-  { label: 'Resolved (Merchant Replacement Credit)', value: 'resolved_merchant_credit' },
-  { label: 'Resolved (Cash Refund Processed)', value: 'resolved_refund' },
   { label: 'Claim Dismissed', value: 'dismissed' }
 ];
 
@@ -33,6 +33,11 @@ export const DisputesSection: React.FC = () => {
   const [resolutionNotes, setResolutionNotes] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundKey, setRefundKey] = useState('');
+  const [refundError, setRefundError] = useState('');
+  const paise = /^\d+(?:\.\d{1,2})?$/.test(refundAmount.trim()) ? Math.round(Number(refundAmount) * 100) : 0;
 
   async function fetchDisputes() {
     setLoading(true);
@@ -40,22 +45,45 @@ export const DisputesSection: React.FC = () => {
     try {
       const res = await adminApi.getDisputes();
       setDisputes(res || []);
+      return res || [];
     } catch (err: any) {
       setError(err.message || 'Failed to load disputes');
+      throw err;
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    fetchDisputes();
+    void fetchDisputes().catch(() => {});
   }, []);
 
   function openResolveModal(disp: any) {
     setActiveDispute(disp);
-    setStatus(disp.status || 'under_investigation');
+    setStatus('under_investigation');
     setResolutionNotes(disp.resolutionNotes || '');
+    setRefundAmount(disp.refund?.status === 'submitting' ? (disp.refund.amountPaise / 100).toFixed(2) : '');
+    setRefundReason('');
+    setRefundKey(disp.refund?.retryKey || crypto.randomUUID());
+    setRefundError('');
     setModalOpen(true);
+  }
+
+  async function requestRefund() {
+    if (!activeDispute || !paise || refundReason.trim().length < 3) return;
+    setSubmitting(true);
+    setRefundError('');
+    try {
+      const refund = await adminApi.refundDispute(activeDispute.id, paise, refundReason.trim(), refundKey);
+      setActiveDispute({ ...activeDispute, refund: { ...refund, amountPaise: paise, retryKey: refundKey } });
+      if (refund.status === 'processed') setStatus('resolved_refund');
+      if (refund.status === 'failed') setRefundKey(crypto.randomUUID());
+      await fetchDisputes();
+    } catch (err) {
+      setRefundError(err instanceof Error ? err.message : 'Could not request this dispute refund.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleSubmit() {
@@ -65,7 +93,7 @@ export const DisputesSection: React.FC = () => {
       await adminApi.updateDispute(activeDispute.id, status, resolutionNotes);
       setModalOpen(false);
       setActionSuccess(`Dispute #${activeDispute.id} resolution saved`);
-      fetchDisputes();
+      void fetchDisputes().catch(() => {});
       setTimeout(() => setActionSuccess(null), 3000);
     } catch (err: any) {
       setError(err.message || 'Failed to update dispute');
@@ -108,7 +136,7 @@ export const DisputesSection: React.FC = () => {
                 <th className="py-3.5">Contractor</th>
                 <th className="py-3.5">Merchant Store</th>
                 <th className="py-3.5">Reported Issue</th>
-                <th className="py-3.5 text-right">Claim Amount</th>
+                <th className="py-3.5 text-right">Linked Refund</th>
                 <th className="py-3.5 text-center">Status</th>
                 <th className="py-3.5 pr-4 text-right">Action</th>
               </tr>
@@ -145,7 +173,7 @@ export const DisputesSection: React.FC = () => {
                       <p className="text-[11px] text-slate-500 truncate max-w-[200px]">{d.resolutionNotes}</p>
                     </td>
                     <td className="py-3.5 text-right font-medium text-slate-900">
-                      INR {(d.amount || 0).toLocaleString('en-IN')}
+                      {d.refund ? `INR ${(d.refund.amountPaise / 100).toLocaleString('en-IN')} · ${d.refund.status}` : '—'}
                     </td>
                     <td className="py-3.5 text-center">
                       <span className="text-xs font-medium uppercase tracking-wider text-slate-700">
@@ -159,7 +187,7 @@ export const DisputesSection: React.FC = () => {
                         onClick={() => openResolveModal(d)}
                         icon={<FaPen />}
                       >
-                        Resolve
+                        {['open', 'under_investigation'].includes(d.status) ? 'Resolve' : 'View'}
                       </Button>
                     </td>
                   </tr>
@@ -181,21 +209,58 @@ export const DisputesSection: React.FC = () => {
             <Button variant="outline" size="sm" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" size="sm" isLoading={submitting} onClick={handleSubmit}>
+            {['open', 'under_investigation'].includes(activeDispute?.status) && <Button variant="primary" size="sm" isLoading={submitting} onClick={handleSubmit}>
               Save Resolution
-            </Button>
+            </Button>}
           </div>
+
         }
       >
         <div className="space-y-4 text-xs">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
             <p className="font-medium text-slate-800">{activeDispute?.issueType}</p>
-            <p className="text-slate-600">Claim Amount: INR {activeDispute?.amount?.toLocaleString('en-IN')}</p>
+            <p className="whitespace-pre-wrap text-slate-600">{activeDispute?.description}</p>
+            {activeDispute?.claimedItems?.length > 0 && <ul className="list-disc space-y-1 pl-4 text-slate-600">
+              {activeDispute.claimedItems.map((item: { orderItemId: string; title: string; quantity: number; unit: string }) =>
+                <li key={item.orderItemId}>{item.title} · {item.quantity} {item.unit}</li>
+              )}
+            </ul>}
+            {activeDispute?.refund && <p className="text-slate-600">
+              Refund {activeDispute.refund.reference} · INR {(activeDispute.refund.amountPaise / 100).toLocaleString('en-IN')} · {activeDispute.refund.status}
+            </p>}
           </div>
 
-          <Select
+          {activeDispute && <ReturnReceiptControls key={activeDispute.id} dispute={activeDispute} onRefresh={async () => {
+            const updated = await fetchDisputes();
+            setActiveDispute(updated.find((item: { id: string }) => item.id === activeDispute.id) || activeDispute);
+          }} />}
+          {activeDispute && <CaseMessages key={activeDispute.id} caseId={activeDispute.id} />}
+
+          {activeDispute?.canRequestRefund && (!activeDispute.refund || ['failed', 'submitting'].includes(activeDispute.refund.status)) && (
+            <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+              <Input label="Refund amount (INR)" inputMode="decimal" value={refundAmount}
+                readOnly={activeDispute.refund?.status === 'submitting'} onChange={(e) => setRefundAmount(e.target.value)} />
+              <Input label="Refund reason" maxLength={500} value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
+              <Button variant="secondary" size="sm" isLoading={submitting}
+                disabled={!paise || refundReason.trim().length < 3} onClick={requestRefund}>
+                {activeDispute.refund?.status === 'submitting' ? 'Retry same refund' : 'Request online refund'}
+              </Button>
+              {refundError && <p role="alert" className="text-rose-700">{refundError}</p>}
+            </div>
+          )}
+
+          {process.env.NODE_ENV === 'development' && activeDispute?.refund?.status === 'processed' && activeDispute.refund.id &&
+            <TestCreditAllocation key={activeDispute.refund.id} refundId={activeDispute.refund.id} />}
+
+          {['open', 'under_investigation'].includes(activeDispute?.status) && <><Select
             label="Resolution Outcome"
-            options={DISPUTE_STATUS_OPTIONS}
+            options={activeDispute?.refund?.status === 'processed'
+              ? [{ label: 'Under Investigation', value: 'under_investigation' }, { label: 'Resolved (Refund Processed)', value: 'resolved_refund' }]
+              : activeDispute?.refund && activeDispute.refund.status !== 'failed'
+                ? DISPUTE_STATUS_OPTIONS.slice(0, 1)
+                : activeDispute?.issueType === 'late_delivery' && !activeDispute?.claimedItems?.length
+                  ? [DISPUTE_STATUS_OPTIONS[0], { label: 'Resolved without refund', value: 'resolved' }, DISPUTE_STATUS_OPTIONS[1]]
+                  : DISPUTE_STATUS_OPTIONS}
             value={status}
             onChange={(val) => setStatus(String(val))}
           />
@@ -206,6 +271,7 @@ export const DisputesSection: React.FC = () => {
             value={resolutionNotes}
             onChange={(e) => setResolutionNotes(e.target.value)}
           />
+          </>}
         </div>
       </Modal>
     </div>

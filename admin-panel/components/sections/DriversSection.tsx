@@ -92,7 +92,7 @@ export const DriversSection: React.FC = () => {
             onChange={(e) => setSearch(e.target.value)}
             icon={<FaMagnifyingGlass />}
           />
-          <Button type="submit" size="sm" variant="secondary">
+          <Button type="submit" size="lg" variant="secondary">
             Search
           </Button>
         </form>

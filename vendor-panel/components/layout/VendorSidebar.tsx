@@ -57,32 +57,32 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    group: 'OPERATIONS PULSE',
+    group: 'MY STORE',
     items: [
-      { id: 'overview', href: '/overview', label: 'Depot Overview', icon: FaStore },
-      { id: 'profile', href: '/profile', label: 'Store Profile & KYC', icon: FaBuilding }
+      { id: 'overview', href: '/overview', label: 'Overview', icon: FaStore },
+      { id: 'profile', href: '/profile', label: 'Store Profile', icon: FaBuilding }
     ]
   },
   {
-    group: 'ORDER FULFILLMENT',
+    group: 'ORDERS',
     items: [
-      { id: 'orders', href: '/orders', label: 'Packing & Pick Lists', icon: FaBoxesStacked },
-      { id: 'handover', href: '/handover', label: 'Dispatch & Challans', icon: FaTruckFast }
+      { id: 'orders', href: '/orders', label: 'Orders & Packing', icon: FaBoxesStacked },
+      { id: 'handover', href: '/handover', label: 'Ready for Delivery', icon: FaTruckFast }
     ]
   },
   {
-    group: 'INVENTORY & SKUS',
+    group: 'PRODUCTS & STOCK',
     items: [
-      { id: 'products', href: '/products', label: 'Store Catalog SKUs', icon: FaBoxOpen },
-      { id: 'stock', href: '/stock', label: 'Stock Receipts & Ledger', icon: FaWarehouse }
+      { id: 'products', href: '/products', label: 'Products', icon: FaBoxOpen },
+      { id: 'stock', href: '/stock', label: 'Stock', icon: FaWarehouse }
     ]
   },
   {
-    group: 'COMMERCIALS & FINANCE',
+    group: 'SALES & PAYMENTS',
     items: [
-      { id: 'boq', href: '/boq', label: 'Contractor BOQ Quotes', icon: FaFileContract },
-      { id: 'pricing', href: '/pricing', label: 'Spot Benchmark & Deals', icon: FaCoins },
-      { id: 'finance', href: '/finance', label: 'Settlement Ledgers', icon: FaIndianRupeeSign }
+      { id: 'boq', href: '/boq', label: 'Material Quotes', icon: FaFileContract },
+      { id: 'pricing', href: '/pricing', label: 'Rates & Deals', icon: FaCoins },
+      { id: 'finance', href: '/finance', label: 'Payments', icon: FaIndianRupeeSign }
     ]
   }
 ];
@@ -167,7 +167,7 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
                   Material<span className="text-[#FF6500]">Hub</span>
                 </div>
                 <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest block">
-                  Vendor Depot
+                  Store
                 </span>
               </div>
             </Link>
@@ -196,6 +196,8 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
               {onToggleOnline && (
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={isOnline}
                   onClick={onToggleOnline}
                   aria-label={isOnline ? 'Go Offline' : 'Go Online'}
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-lg p-0.5 transition-colors duration-200 ${
@@ -213,8 +215,8 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
 
             <p className="text-[11px] text-slate-300 font-medium leading-relaxed">
               {isOnline
-                ? 'Receiving contractor wholesale orders'
-                : 'Depot order intake paused'}
+                ? 'Your store is open for orders.'
+                : 'Your store is closed for orders.'}
             </p>
           </div>
         </div>
@@ -288,13 +290,9 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
                 <span className="text-xs font-medium text-slate-900 truncate block">
                   {storeName}
                 </span>
-                <FaShieldHalved className="h-3 w-3 text-emerald-600 shrink-0" />
               </div>
               <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
-                <FaStar className="h-3 w-3 text-amber-500" />
-                <span>4.92</span>
-                <span className="text-slate-300">·</span>
-                <span className="truncate">Verified Depot</span>
+                <span className="truncate">My store</span>
               </div>
             </div>
           </div>
@@ -302,7 +300,7 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
           {onLogout && (
             <button
               onClick={onLogout}
-              className="w-full py-2.5 px-3 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs border border-slate-200 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-3 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
             >
               <FaRightFromBracket className="h-3.5 w-3.5 text-rose-600" />
               <span>Sign Out</span>

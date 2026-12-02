@@ -38,6 +38,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setCurrentLanguage,
     user,
     setUser,
+    retryAuth,
     handleLogout,
     currentCart,
     isLocationModalOpen,
@@ -46,6 +47,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setIsLanguageModalOpen,
     isAuthModalOpen,
     setIsAuthModalOpen,
+    toastMessage,
+    toastType,
+    hideToast,
   } = useAppContext();
 
   return (
@@ -58,7 +62,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onOpenAuthModal={() => setIsAuthModalOpen(true)}
             onOpenLanguageModal={() => setIsLanguageModalOpen(true)}
             user={user}
-            onLogout={handleLogout}
+            onLogout={() => { handleLogout(); router.push('/'); }}
             currentLanguage={currentLanguage}
             onOpenProfileSites={() => router.push('/profile')}
             onNavigate={(v) => {
@@ -77,6 +81,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             cartCount={currentCart.length}
           />
           <CommodityTicker rates={rates} />
+          {toastMessage && (
+            <div role={toastType === 'warning' ? 'alert' : 'status'} aria-live="polite"
+              className="absolute top-full right-4 left-4 z-10 mt-3 sm:left-auto sm:w-full sm:max-w-md">
+              <div className={`flex items-start justify-between gap-4 rounded-2xl border p-4 text-sm shadow-xl ${
+                toastType === 'warning' ? 'border-amber-300 bg-amber-50 text-amber-950' :
+                toastType === 'info' ? 'border-slate-200 bg-white text-slate-900' : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              }`}>
+                <span>{toastMessage}</span>
+                <button type="button" onClick={hideToast} aria-label="Dismiss message" className="shrink-0 rounded-lg px-2 py-1 hover:bg-black/5">✕</button>
+              </div>
+            </div>
+          )}
         </div>
 
         <main className={`flex-1 ${rates && rates.length > 0 ? 'pt-[130px] sm:pt-[152px] lg:pt-[104px]' : 'pt-[76px] sm:pt-[88px] lg:pt-[76px]'}`}>
@@ -117,8 +133,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onLoginSuccess={(u) => setUser(u)}
+        onLoginSuccess={(u) => { setUser(u); retryAuth(); }}
       />
+
 
       <ScrollToTopButton />
     </div>

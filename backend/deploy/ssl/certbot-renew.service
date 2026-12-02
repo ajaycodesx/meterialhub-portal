@@ -1,0 +1,10 @@
+[Unit]
+Description=Certbot SSL Certificate Renewal for MaterialHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/materialhub/deploy/ssl/certbot-renew.sh
+StandardOutput=journal
+StandardError=journal

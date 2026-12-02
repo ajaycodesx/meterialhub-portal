@@ -43,7 +43,7 @@ class DeliveryTrip(Base):
     tip_amount = Column(Float, default=0.0)
     
     status = Column(Enum(TripStatus), default=TripStatus.UNASSIGNED)
-    current_gps = Column(JSON, default=lambda: {"lat": 10.0159, "lng": 76.3419})
+    current_gps = Column(JSON, default=dict)
     
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     completed_at = Column(DateTime(timezone=True), nullable=True)

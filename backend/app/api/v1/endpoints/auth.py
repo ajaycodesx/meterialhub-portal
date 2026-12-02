@@ -1,11 +1,9 @@
 import logging
-import os
-import re
 import uuid
-import aiofiles
-from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, update
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -14,6 +12,10 @@ from app.models.user import User, UserRole
 from app.models.merchant import HardwareMerchant
 from app.schemas.auth import (
     LoginRequest,
+    PasswordRecoveryRequest,
+    PasswordRecoveryConfirm,
+    BuyerProfileUpdate,
+    BuyerSiteRequest,
     RegisterRequest,
     VendorOnboardingRequest,
     DriverOnboardingRequest,
@@ -24,10 +26,36 @@ from app.schemas.auth import (
 from app.schemas.common import ApiResponse
 from app.api.deps import get_current_user
 from app.services.audit_service import audit_service
+from app.services import password_recovery
+from app.services.onboarding_documents import (
+    DRIVER_DOCUMENTS,
+    VENDOR_DOCUMENTS,
+    application_openapi,
+    attach_documents,
+    document_kinds,
+    download_document,
+    read_application,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.post('/password-recovery/request', response_model=ApiResponse[dict])
+@limiter.limit(settings.RATE_LIMIT_REGISTER)
+async def request_password_recovery(request: Request, req: PasswordRecoveryRequest, background: BackgroundTasks,
+                                    db: AsyncSession = Depends(get_db)):
+    await password_recovery.request_recovery(db, str(req.email), background)
+    return ApiResponse(data={'requested': True}, message='If an eligible account exists and email delivery is available, a code will be sent.')
+
+
+@router.post('/password-recovery/confirm', response_model=ApiResponse[dict])
+@limiter.limit(settings.RATE_LIMIT_LOGIN)
+async def confirm_password_recovery(request: Request, req: PasswordRecoveryConfirm, db: AsyncSession = Depends(get_db)):
+    if not await password_recovery.confirm_recovery(db, str(req.email), req.code, req.new_password):
+        raise HTTPException(status_code=400, detail='The code is invalid or expired. Request a new code and try again.')
+    return ApiResponse(data={'passwordUpdated': True}, message='Password updated. Sign in with your new password.')
 
 
 @router.post("/login", response_model=ApiResponse[Token])
@@ -69,7 +97,7 @@ async def login(
             detail="Your application is currently pending administrative verification. You will receive an email once approved."
         )
 
-    access_token = create_access_token(subject=user.id)
+    access_token = create_access_token(subject=user.id, token_version=user.token_version or 0)
     token_data = Token(
         access_token=access_token,
         token_type="bearer",
@@ -133,7 +161,7 @@ async def register(
     await db.commit()
     await db.refresh(new_user)
 
-    access_token = create_access_token(subject=new_user.id)
+    access_token = create_access_token(subject=new_user.id, token_version=new_user.token_version or 0)
     token_data = Token(
         access_token=access_token,
         token_type="bearer",
@@ -147,13 +175,15 @@ async def register(
     return ApiResponse(data=token_data, message="Buyer registered successfully")
 
 
-@router.post("/onboard/vendor", response_model=ApiResponse[OnboardingResponse])
+@router.post(
+    "/onboard/vendor", response_model=ApiResponse[OnboardingResponse], openapi_extra=application_openapi(VENDOR_DOCUMENTS)
+)
 @limiter.limit(settings.RATE_LIMIT_REGISTER)
 async def onboard_vendor(
     request: Request,
-    req: VendorOnboardingRequest,
     db: AsyncSession = Depends(get_db)
 ):
+    req, documents = await read_application(request, VendorOnboardingRequest, VENDOR_DOCUMENTS)
     stmt = select(User).where(or_(User.email == req.email, User.phone == req.phone))
     res = await db.execute(stmt)
     if res.scalars().first():
@@ -180,7 +210,6 @@ async def onboard_vendor(
         pan_number=req.pan_number,
         trade_license=req.trade_license,
         min_order_value=req.min_order_value or 1000,
-        proof_documents=req.proof_documents or {},
         wallet_balance=0.0
     )
     db.add(new_merchant)
@@ -195,12 +224,9 @@ async def onboard_vendor(
         role=UserRole.VENDOR,
         merchant_id=merchant_id,
         is_active=True,
-        is_verified=False,
-        proof_documents=req.proof_documents or {}
+        is_verified=False
     )
-    db.add(new_user)
-    await db.commit()
-    await db.refresh(new_user)
+    await save_application(db, new_user, documents)
 
     logger.info("Vendor onboarded awaiting approval: user_id=%s, merchant_id=%s", user_id, merchant_id)
     return ApiResponse(
@@ -215,13 +241,15 @@ async def onboard_vendor(
     )
 
 
-@router.post("/onboard/driver", response_model=ApiResponse[OnboardingResponse])
+@router.post(
+    "/onboard/driver", response_model=ApiResponse[OnboardingResponse], openapi_extra=application_openapi(DRIVER_DOCUMENTS)
+)
 @limiter.limit(settings.RATE_LIMIT_REGISTER)
 async def onboard_driver(
     request: Request,
-    req: DriverOnboardingRequest,
     db: AsyncSession = Depends(get_db)
 ):
+    req, documents = await read_application(request, DriverOnboardingRequest, DRIVER_DOCUMENTS)
     stmt = select(User).where(or_(User.email == req.email, User.phone == req.phone))
     res = await db.execute(stmt)
     if res.scalars().first():
@@ -243,12 +271,9 @@ async def onboard_driver(
         payload_capacity_tons=req.payload_capacity_tons or 2.5,
         driver_license=req.driver_license,
         is_active=True,
-        is_verified=False,
-        proof_documents=req.proof_documents or {}
+        is_verified=False
     )
-    db.add(new_user)
-    await db.commit()
-    await db.refresh(new_user)
+    await save_application(db, new_user, documents)
 
     logger.info("Driver onboarded awaiting approval: user_id=%s, vehicle=%s", user_id, req.vehicle_type)
     return ApiResponse(
@@ -263,42 +288,16 @@ async def onboard_driver(
     )
 
 
-@router.post("/upload-proof", response_model=ApiResponse[dict])
-@limiter.limit("20/minute")
-async def upload_onboarding_proof(
-    request: Request,
-    file: UploadFile = File(...)
-):
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="Missing filename")
-
-    allowed_extensions = {".png", ".jpg", ".jpeg", ".webp", ".pdf"}
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in allowed_extensions:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file format '{ext}'. Allowed: JPEG, PNG, WEBP, PDF"
-        )
-
-    max_size = 10 * 1024 * 1024
-    content = await file.read(max_size + 1)
-    if len(content) > max_size:
-        raise HTTPException(status_code=400, detail="File size exceeds maximum limit of 10MB")
-
-    clean_base = re.sub(r"[^a-zA-Z0-9_\-]", "_", os.path.splitext(file.filename)[0])[:30]
-    unique_filename = f"proof_{clean_base}_{uuid.uuid4().hex[:8]}{ext}"
-    upload_dir = "uploads"
-    os.makedirs(upload_dir, exist_ok=True)
-    file_path = os.path.join(upload_dir, unique_filename)
-
-    async with aiofiles.open(file_path, "wb") as f:
-        await f.write(content)
-
-    url = f"/uploads/{unique_filename}"
-    return ApiResponse(
-        data={"url": url, "filename": unique_filename},
-        message="Proof document uploaded successfully"
-    )
+async def save_application(db: AsyncSession, user: User, documents: dict[str, tuple[str, bytes]]) -> None:
+    # Commit the account, merchant (if any), and proofs as one transaction.
+    db.add(user)
+    try:
+        await db.flush()
+        user.proof_documents = attach_documents(db, user.id, documents)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="This application conflicts with an existing account.") from None
 
 
 @router.get("/me", response_model=ApiResponse[UserResponse])
@@ -315,6 +314,90 @@ async def get_my_profile(
             is_verified=current_user.is_verified,
             saved_addresses=current_user.saved_addresses or [],
             merchant_id=current_user.merchant_id,
-            proof_documents=current_user.proof_documents or {}
+            proof_documents={
+                kind: f"{settings.API_V1_STR}/auth/me/proofs/{kind}"
+                for kind in document_kinds(current_user.proof_documents, allow_legacy=False)
+            }
         )
     )
+
+
+@router.patch("/me", response_model=ApiResponse[UserResponse])
+async def update_my_profile(
+    req: BuyerProfileUpdate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    if current_user.role != UserRole.BUYER:
+        raise HTTPException(status_code=403, detail="Buyer account required")
+    current_user.name = req.name
+    await db.commit()
+    return await get_my_profile(current_user)
+
+
+async def lock_buyer_sites(db: AsyncSession, user: User) -> list[dict]:
+    if user.role != UserRole.BUYER:
+        raise HTTPException(status_code=403, detail="Buyer account required")
+    await db.execute(update(User).where(User.id == user.id).values(id=User.id))
+    await db.refresh(user)
+    return user.saved_addresses or []
+
+
+@router.post("/me/sites", response_model=ApiResponse[UserResponse])
+async def add_my_site(
+    req: BuyerSiteRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    sites = await lock_buyer_sites(db, current_user)
+    values = req.model_dump()
+    if any(all(site.get(key) == value for key, value in values.items()) for site in sites):
+        return await get_my_profile(current_user)
+    if len(sites) >= 25:
+        raise HTTPException(status_code=409, detail="A buyer can save up to 25 delivery sites")
+    current_user.saved_addresses = [*sites, {"id": uuid.uuid4().hex, **values}]
+    await db.commit()
+    return await get_my_profile(current_user)
+
+
+@router.put("/me/sites/{site_id}", response_model=ApiResponse[UserResponse])
+async def edit_my_site(
+    site_id: str, req: BuyerSiteRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    sites = await lock_buyer_sites(db, current_user)
+    if not any(site.get("id") == site_id for site in sites):
+        raise HTTPException(status_code=404, detail="Delivery site not found")
+    current_user.saved_addresses = [
+        {**site, **req.model_dump()} if site.get("id") == site_id else site for site in sites
+    ]
+    await db.commit()
+    return await get_my_profile(current_user)
+
+
+@router.delete("/me/sites/{site_id}", response_model=ApiResponse[UserResponse])
+async def delete_my_site(
+    site_id: str, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    sites = await lock_buyer_sites(db, current_user)
+    current_user.saved_addresses = [site for site in sites if site.get("id") != site_id]
+    if len(current_user.saved_addresses) == len(sites):
+        raise HTTPException(status_code=404, detail="Delivery site not found")
+    await db.commit()
+    return await get_my_profile(current_user)
+
+
+@router.get("/me/proofs/{kind}")
+async def get_my_proof(
+    kind: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await download_document(db, kind, current_user.proof_documents, current_user.id, allow_legacy=False)
+
+
+@router.post("/logout", response_model=ApiResponse[dict])
+async def logout(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Ends the session: every token issued to this user before now stops working."""
+    current_user.token_version = (current_user.token_version or 0) + 1
+    await db.commit()
+    logger.info("User signed out: user_id=%s", current_user.id)
+    return ApiResponse(data={"loggedOut": True}, message="Signed out")

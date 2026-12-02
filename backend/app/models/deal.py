@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Float, Integer, DateTime
+from sqlalchemy import Column, String, Float, Integer, DateTime, ForeignKey
 from app.core.database import Base
 
 
@@ -7,6 +7,9 @@ class Deal(Base):
     __tablename__ = "deals"
 
     id = Column(String(50), primary_key=True, index=True)
+    product_id = Column(String(50), ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
+    min_quantity = Column(Integer, nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
     material = Column(String(150), nullable=False)
     brand = Column(String(100), nullable=False)
     image = Column(String(255), nullable=False)

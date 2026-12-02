@@ -1,24 +1,24 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   FaCoins,
   FaTag,
   FaPlus,
   FaArrowTrendUp,
-  FaCalendarDays,
-  FaBoxesStacked
+  FaCalendarDays
 } from 'react-icons/fa6';
-import { vendorApi } from '../../lib/api';
+import { vendorApi, type Promotion, type PromotionTerms } from '../../lib/api';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { DateTimePicker } from '../ui/DateTimePicker';
+import { Select } from '../ui/Select';
 
 interface VendorPricingSectionProps {
   commodityRates: any[];
-  deals: any[];
-  onProposeDeal: (data: any) => Promise<void>;
-  onRefresh?: () => void;
+  deals: Promotion[];
+  onProposeDeal: (data: PromotionTerms) => Promise<void>;
 }
 
 export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
@@ -27,47 +27,47 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
   onProposeDeal
 }) => {
   const [showDealModal, setShowDealModal] = useState(false);
-  const [dealTitle, setDealTitle] = useState('');
-  const [dealDiscount, setDealDiscount] = useState<number>(5);
-  const [dealCategory, setDealCategory] = useState('cement');
-  const [dealOriginalPrice, setDealOriginalPrice] = useState<number>(420);
-  const [dealPrice, setDealPrice] = useState<number>(399);
-  const [dealEndDate, setDealEndDate] = useState('');
+  const [skus, setSkus] = useState<Awaited<ReturnType<typeof vendorApi.getPromotionSkus>>>([]);
+  const [form, setForm] = useState({ productId: '', rate: '', quantity: '', expires: '' });
+  const [error, setError] = useState('');
+  const [loadingSkus, setLoadingSkus] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [categories, setCategories] = useState<any[]>([]);
+  const selected = skus.find(sku => sku.id === form.productId);
 
-  useEffect(() => {
-    let isMounted = true;
-    (async () => {
-      try {
-        const res = await vendorApi.getCategories();
-        if (isMounted && res && res.length > 0) {
-          setCategories(res);
-          setDealCategory(res[0].id || res[0].title);
-        }
-      } catch {
-      }
-    })();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  async function openDealModal() {
+    setShowDealModal(true);
+    setError('');
+    setForm({ productId: '', rate: '', quantity: '', expires: '' });
+    setLoadingSkus(true);
+    try {
+      setSkus(await vendorApi.getPromotionSkus());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load material SKUs.');
+    } finally {
+      setLoadingSkus(false);
+    }
+  }
+
+  const validForm = selected && Number(form.rate) > 0 && Number(form.rate) < selected.price
+    && Number.isInteger(Number(form.quantity)) && Number(form.quantity) >= selected.moq
+    && Number(form.quantity) <= 10000 && Number.isFinite(Date.parse(form.expires));
 
   async function handleDealSubmit() {
-    if (!dealTitle.trim() || dealPrice <= 0) return;
+    if (!validForm) return;
+    if (Date.parse(form.expires) <= Date.now()) {
+      setError('Choose an expiry in the future.');
+      return;
+    }
+    setError('');
+    setIsSubmitting(true);
     try {
-      setIsSubmitting(true);
       await onProposeDeal({
-        title: dealTitle.trim(),
-        discountPercent: Number(dealDiscount),
-        category: dealCategory,
-        originalPrice: Number(dealOriginalPrice),
-        dealPrice: Number(dealPrice),
-        endDate: dealEndDate || '2026-11-30'
+        productId: form.productId, dealRate: Number(form.rate),
+        minQuantity: Number(form.quantity), expiresAt: new Date(form.expires).toISOString(),
       });
       setShowDealModal(false);
-      setDealTitle('');
-      setDealDiscount(5);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not submit the promotion.');
     } finally {
       setIsSubmitting(false);
     }
@@ -139,10 +139,10 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-medium text-slate-900">
-              Active Store Promotional Deals
+              Store Promotions
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              Promotional bulk tier discounts published to contractors on MaterialHub Buyer Catalog
+              Propose a discount on an approved SKU from your store. An admin reviews it before publication.
             </p>
           </div>
 
@@ -151,7 +151,7 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
             size="md"
             icon={<FaPlus className="h-3.5 w-3.5" />}
             iconPosition="left"
-            onClick={() => setShowDealModal(true)}
+            onClick={openDealModal}
             className="shrink-0"
           >
             Propose Deal
@@ -162,7 +162,7 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
           {deals.length === 0 ? (
             <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200/80">
               <FaTag className="h-10 w-10 mx-auto mb-2 text-slate-300" />
-              <p className="text-sm font-medium">No promotional bulk deals currently active</p>
+              <p className="text-sm font-medium">No promotions for this store yet.</p>
             </div>
           ) : (
             deals.map((deal) => (
@@ -173,35 +173,34 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-[#FF6500]">
-                      {deal.discountPercent}% Wholesale OFF
+                      {deal.discountPct}% Wholesale OFF
                     </span>
                     <span className="text-xs font-medium text-emerald-600">
-                      Active
+                      {deal.status === 'pending' ? 'Awaiting review' : deal.status === 'rejected' ? 'Withdrawn' : deal.active ? 'Active' : 'Inactive'}
                     </span>
                   </div>
 
                   <h3 className="text-sm font-medium text-slate-900">
-                    {deal.title}
+                    {deal.material}
                   </h3>
 
                   <div className="text-xs text-slate-500 flex items-center gap-1.5">
-                    <FaBoxesStacked className="h-3 w-3 text-slate-400" />
-                    <span className="capitalize">{deal.category || 'General'} Bulk Tier</span>
+                    <span>Minimum {deal.minOrder}</span>
                   </div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
                   <div>
                     <span className="text-slate-400 line-through mr-1.5">
-                      ₹{(deal.originalPrice ?? 0).toLocaleString('en-IN')}
+                      ₹{deal.originalRate.toLocaleString('en-IN')}
                     </span>
                     <span className="font-medium text-slate-900 text-sm">
-                      ₹{(deal.dealPrice ?? 0).toLocaleString('en-IN')}
+                      ₹{deal.dealRate.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="text-right text-[11px] text-slate-500 flex items-center gap-1">
                     <FaCalendarDays className="h-3 w-3 text-slate-400" />
-                    <span>Valid: {deal.endDate || 'Ongoing'}</span>
+                    <span>Valid: {deal.expiresAt ? new Date(deal.expiresAt).toLocaleString('en-IN') : '—'}</span>
                   </div>
                 </div>
               </div>
@@ -214,8 +213,8 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
         <Modal
           isOpen={showDealModal}
           onClose={() => setShowDealModal(false)}
-          title="Publish Store Bulk Material Deal"
-          subtitle="Proposed promotions are featured prominently on the contractor Buyer App"
+          title="Suggest a Material Deal"
+          subtitle="Choose a material from your store inventory"
           maxWidth="md"
           footer={
             <div className="flex items-center justify-end gap-2 w-full">
@@ -226,76 +225,34 @@ export const VendorPricingSection: React.FC<VendorPricingSectionProps> = ({
                 variant="primary"
                 size="sm"
                 loading={isSubmitting}
-                disabled={!dealTitle.trim() || dealPrice <= 0}
+                disabled={!validForm || loadingSkus || isSubmitting}
                 onClick={handleDealSubmit}
               >
-                Publish Promotional Deal
+                Submit for Review
               </Button>
             </div>
           }
         >
-          <div className="space-y-4 text-xs [&_label]:!text-[#e6f7ff]">
-            <Input
-              label="Promotion Title"
-              placeholder="e.g., Heavy Project Foundation Cement Bulk Offer"
-              value={dealTitle}
-              onChange={(e) => setDealTitle(e.target.value)}
-              required
-            />
-
-            <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Discount (%)"
-                type="number"
-                value={dealDiscount}
-                onChange={(e) => setDealDiscount(Number(e.target.value))}
-                required
-              />
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
-                <select
-                  value={dealCategory}
-                  onChange={(e) => setDealCategory(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#FF6500]"
-                >
-                  {categories.length > 0 ? (
-                    categories.map((c) => (
-                      <option key={c.id || c.title} value={c.id || c.title}>
-                        {c.title}
-                      </option>
-                    ))
-                  ) : (
-                    <option value="general">General Building Materials</option>
-                  )}
-                </select>
-              </div>
+          <div className="space-y-3 text-xs [&_label]:!text-[#e6f7ff]">
+            <Select label="Material SKU" variant="dark" value={form.productId}
+              disabled={loadingSkus}
+              placeholder={loadingSkus ? 'Loading your SKUs…' : 'Choose an approved SKU'}
+              options={skus.map(sku => ({ value: sku.id, label: sku.title }))}
+              onChange={value => {
+                const sku = skus.find(product => product.id === value);
+                if (sku) setForm({ ...form, productId: sku.id, quantity: String(sku.moq), rate: '' });
+              }} />
+            {selected && <p className="text-[#e6f7ff]">Wholesale price ₹{selected.price.toLocaleString('en-IN')} / {selected.unit}</p>}
+            {!loadingSkus && skus.length === 0 && <p className="text-[#e6f7ff]">An approved material is required.</p>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Promotional rate (₹)" type="number" min="0.01" step="0.01" value={form.rate}
+                onChange={e => setForm({ ...form, rate: e.target.value })} />
+              <Input label="Minimum quantity" type="number" min={selected?.moq ?? 1} max={10000} value={form.quantity}
+                onChange={e => setForm({ ...form, quantity: e.target.value })} />
             </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Standard Price (₹)"
-                type="number"
-                value={dealOriginalPrice}
-                onChange={(e) => setDealOriginalPrice(Number(e.target.value))}
-                required
-              />
-
-              <Input
-                label="Promotional Price (₹)"
-                type="number"
-                value={dealPrice}
-                onChange={(e) => setDealPrice(Number(e.target.value))}
-                required
-              />
-            </div>
-
-            <Input
-              label="Valid Until (YYYY-MM-DD)"
-              placeholder="2026-11-30"
-              value={dealEndDate}
-              onChange={(e) => setDealEndDate(e.target.value)}
-            />
+            <DateTimePicker label="Expires at (local time)" withTime value={form.expires}
+              onChange={value => setForm({ ...form, expires: value })} />
+            {error && <p role="alert" className="text-rose-200">{error}</p>}
           </div>
         </Modal>
       )}

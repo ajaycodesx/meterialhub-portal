@@ -1,3 +1,10 @@
+import os as _os
+
+# Never hardcode credentials. Set ADMIN_PASSWORD in your shell before running this script.
+ADMIN_PASSWORD = _os.environ.get("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise SystemExit("Set the ADMIN_PASSWORD environment variable before running this script.")
+
 import asyncio
 import httpx
 from app.core.config import settings
@@ -10,7 +17,7 @@ async def test_auth():
         print("Testing Admin Login with admin@materialhub.in...")
         resp = await client.post(
             f"{settings.API_V1_STR}/auth/login",
-            json={"phone_or_email": "admin@materialhub.in", "password": "Gatsbyajayrenjith@9633"}
+            json={"phone_or_email": "admin@materialhub.in", "password": ADMIN_PASSWORD}
         )
         print("Status code:", resp.status_code)
         print("Response:", resp.json())
@@ -22,7 +29,7 @@ async def test_auth():
         print("\nTesting Admin Login with ajayrenjith.work@gmail.com...")
         resp2 = await client.post(
             f"{settings.API_V1_STR}/auth/login",
-            json={"phone_or_email": "ajayrenjith.work@gmail.com", "password": "Gatsbyajayrenjith@9633"}
+            json={"phone_or_email": "ajayrenjith.work@gmail.com", "password": ADMIN_PASSWORD}
         )
         print("Status code:", resp2.status_code)
         assert resp2.status_code == 200

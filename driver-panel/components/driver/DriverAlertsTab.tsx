@@ -20,7 +20,7 @@ export function DriverAlertsTab() {
       <div className="flex items-center justify-between pt-2">
         <div className="space-y-0.5">
           <span className="text-[11px] font-medium text-slate-400 uppercase tracking-widest block">
-            NOTIFICATIONS & DISPATCH
+            NOTIFICATIONS
           </span>
           <h1 className="text-2xl sm:text-3xl font-medium text-slate-900 tracking-tight">
             Alerts

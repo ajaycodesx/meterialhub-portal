@@ -70,7 +70,13 @@ export const CategoriesGrid: React.FC<CategoriesGridProps> = ({
     .filter((m) => (onlyVerified ? m.verified : true))
     .filter((m) => {
       if (!internalSelectedId || internalSelectedId === 'all') return true;
-      return m.mainCategory.toLowerCase().includes(internalSelectedId.toLowerCase());
+      const cat = (m.mainCategory || '').toLowerCase();
+      const target = internalSelectedId.toLowerCase();
+      return (
+        cat.includes('all') ||
+        cat.includes(target) ||
+        target.includes(cat)
+      );
     })
     .sort((a, b) => {
       if (sortBy === 'distance') return a.distanceKm - b.distanceKm;
@@ -97,7 +103,7 @@ export const CategoriesGrid: React.FC<CategoriesGridProps> = ({
               Select Category &amp; Nearby Hardware Suppliers
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 font-normal mt-1 leading-relaxed">
-              Choose a category on the left to filter verified local merchants and direct store stock within 20 KM
+              Choose a category to browse available merchants and materials
             </p>
           </div>
 

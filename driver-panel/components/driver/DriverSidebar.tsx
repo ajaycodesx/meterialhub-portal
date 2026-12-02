@@ -105,7 +105,7 @@ export function DriverSidebar({
               Material<span className="text-[#FF6500]">Hub</span>
             </div>
             <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest block">
-              Carrier Dispatch
+              Driver
             </span>
           </div>
         </Link>
@@ -125,6 +125,8 @@ export function DriverSidebar({
 
             <button
               type="button"
+              role="switch"
+              aria-checked={isOnline}
               onClick={handleToggle}
               disabled={toggling}
               aria-label={isOnline ? 'Go Offline' : 'Go Online'}
@@ -142,8 +144,8 @@ export function DriverSidebar({
 
           <p className="text-[11px] text-slate-300 font-medium leading-relaxed">
             {isOnline
-              ? 'Receiving vendor material dispatch offers'
-              : 'Carrier availability paused'}
+              ? 'Available for delivery requests.'
+              : 'Not available for deliveries.'}
           </p>
         </div>
       </div>
@@ -155,7 +157,7 @@ export function DriverSidebar({
       >
         <nav className="space-y-1.5">
           <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest px-3 block mb-2">
-            MAIN DISPATCH MENU
+            MENU
           </span>
 
           {navItems.map((item) => {
@@ -210,7 +212,6 @@ export function DriverSidebar({
               <span className="text-xs font-medium text-slate-900 truncate block">
                 {driverName}
               </span>
-              <FaShieldHalved className="h-3 w-3 text-emerald-600 shrink-0" />
             </div>
             <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
               <span className="truncate">{vehicleType ? vehicleType.split(' ')[0] : 'Vehicle not set'}</span>
@@ -220,7 +221,7 @@ export function DriverSidebar({
 
         <button
           onClick={onLogout}
-          className="w-full py-2.5 px-3 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs border border-slate-200 transition-colors cursor-pointer"
+          className="w-full py-2.5 px-3 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
         >
           <FaArrowRightFromBracket className="h-3.5 w-3.5 text-rose-600" />
           <span>Sign Out</span>

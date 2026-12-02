@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { FaLock, FaPhone, FaArrowRight, FaKey, FaUser, FaEnvelope } from 'react-icons/fa6';
-import { UserProfile } from '../../types/buyer';
+import { SavedSite, UserProfile } from '../../types/buyer';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { authApi, apiClient } from '../../lib/api';
@@ -54,16 +55,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
     setConfirmPassword('');
   };
 
-  const completeSignIn = (auth: any) => {
+  const completeSignIn = async (auth: any) => {
     if (!auth?.access_token) throw new Error('Sign-in failed. Check your details and try again.');
     if (auth.role !== 'buyer') throw new Error('This account is not a buyer account. Use the matching panel to sign in.');
     apiClient.setToken(auth.access_token);
+    const profile = await authApi.getProfile() as { saved_addresses?: SavedSite[] };
+    if (apiClient.getToken() !== auth.access_token) return;
     onLoginSuccess({
       name: auth.name || '',
       phone: auth.phone || '',
       email: auth.email || '',
       isLoggedIn: true,
-      savedAddresses: [],
+      savedAddresses: profile?.saved_addresses ?? [],
     });
     onClose();
   };
@@ -94,7 +97,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
     try {
       if (mode === 'signin') {
         const auth: any = await authApi.login(identifier.trim(), password);
-        completeSignIn(auth);
+        await completeSignIn(auth);
       } else {
         const auth: any = await authApi.register({
           name: name.trim(),
@@ -103,7 +106,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
           password,
           role: 'buyer',
         });
-        completeSignIn(auth);
+        await completeSignIn(auth);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || GENERIC_ERROR);
@@ -129,7 +132,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
       title={isSignin ? 'Buyer sign in' : 'Create a buyer account'}
       subtitle={
         isSignin
-          ? 'Sign in to see your orders, GST invoices and saved sites'
+          ? 'Sign in to see your orders, receipts and saved sites'
           : 'Create an account to place orders and track deliveries'
       }
       maxWidth="md"
@@ -271,6 +274,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLoginSu
           </div>
         )}
 
+        {isSignin && <Link href="/recover-password" onClick={onClose} className="block text-right text-xs font-medium text-orange-300 underline">Forgot password?</Link>}
         <div className="flex justify-end pt-1">
           <Button
             type="submit"

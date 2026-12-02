@@ -1,7 +1,8 @@
 import asyncio
 import logging
 import sys
-from sqlalchemy import select
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import select, or_
 from app.core.database import AsyncSessionLocal
 from app.core.security import get_password_hash
 from app.models.user import User, UserRole
@@ -11,6 +12,7 @@ from app.models.product import Product
 from app.models.deal import Deal
 from app.models.commodity_rate import CommodityRate
 from app.models.boq_quote import BoqQuote
+from app.services.promotion_service import set_promotion_terms
 
 CATEGORIES_SEED = [
     {
@@ -178,11 +180,11 @@ COMMODITY_RATES_SEED = [
 ]
 
 DEALS_SEED = [
-    {"id": "d1", "material": "UltraTech Cement 53G", "brand": "UltraTech Cement", "image": "/images/cement_aggregates.png", "original_rate": 395, "deal_rate": 362, "unit": "50kg Bag", "discount_pct": 8, "min_order": "100 Bags Min.", "badge": "Flash Deal", "badge_color": "bg-[#FF6500]", "expires_in_seconds": 19458},
-    {"id": "d2", "material": "JSW Neosteel Fe550D 12mm", "brand": "JSW Steel", "image": "/images/tmt_steel_rods.png", "original_rate": 59500, "deal_rate": 55200, "unit": "Ton", "discount_pct": 7, "min_order": "2 Tons Min.", "badge": "Bulk Rate", "badge_color": "bg-slate-900", "expires_in_seconds": 42300},
-    {"id": "d3", "material": "Asian Paints Apex Exterior", "brand": "Asian Paints", "image": "/images/paints_wall_putty.png", "original_rate": 4800, "deal_rate": 4200, "unit": "20L Bucket", "discount_pct": 12, "min_order": "5 Buckets Min.", "badge": "Special Offer", "badge_color": "bg-[#FF6500]", "expires_in_seconds": 7960},
-    {"id": "d4", "material": "Supreme SWR Pipe 110mm", "brand": "Supreme Pipes", "image": "/images/pvc_plumbing_pipes.png", "original_rate": 1380, "deal_rate": 1190, "unit": "6m Length", "discount_pct": 14, "min_order": "20 Lengths Min.", "badge": "Site Clearance", "badge_color": "bg-slate-900", "expires_in_seconds": 66600},
-    {"id": "d5", "material": "Finolex FR Wire 2.5sqmm", "brand": "Finolex Cables", "image": "/images/electrical_wires_switches.png", "original_rate": 2200, "deal_rate": 1980, "unit": "90m Coil", "discount_pct": 10, "min_order": "10 Coils Min.", "badge": "Contractor Pack", "badge_color": "bg-emerald-600", "expires_in_seconds": 28500},
+    ("p1", 362, 100),
+    ("p5", 55200, 2),
+    ("p10", 4200, 5),
+    ("p8", 1190, 20),
+    ("p13", 1980, 10),
 ]
 
 PRODUCTS_SEED = [
@@ -217,7 +219,7 @@ logger = logging.getLogger(__name__)
 BOQ_QUOTES_SEED = [
     {
         "id": "boq_techpark",
-        "user_id": "buyer_1",
+        "user_id": "u_buyer_1",
         "project_name": "Prestige Greenfields Commercial Phase 2",
         "delivery_pincode": "682030",
         "site_address": "Plot 42, Infopark Expressway, Kakkanad, Kochi",
@@ -229,7 +231,7 @@ BOQ_QUOTES_SEED = [
     },
     {
         "id": "boq_waterfront",
-        "user_id": "buyer_1",
+        "user_id": "u_buyer_1",
         "project_name": "Kakkanad Waterfront Luxury Villas",
         "delivery_pincode": "682024",
         "site_address": "Riverside Enclave, Aluva Road, Kochi",
@@ -264,7 +266,7 @@ async def seed_demo_data(force: bool = False) -> bool:
             User(
                 id="u_buyer_1",
                 email="buyer@materialhub.in",
-                phone="+919876543210",
+                phone="+919876543211",
                 name="Ajay Construction Corp",
                 hashed_password=get_password_hash("buyer123"),
                 role=UserRole.BUYER,
@@ -306,12 +308,13 @@ async def seed_demo_data(force: bool = False) -> bool:
         ]
 
         for u in demo_users:
-            existing = await db.execute(select(User).where(User.id == u.id))
+            existing = await db.execute(select(User).where(or_(User.id == u.id, User.email == u.email, User.phone == u.phone)))
             user_obj = existing.scalars().first()
             if not user_obj:
                 db.add(u)
             else:
                 user_obj.is_active = True
+        await db.flush()
 
         for cat in CATEGORIES_SEED:
             existing = await db.execute(select(MaterialCategory).where(MaterialCategory.id == cat["id"]))
@@ -322,26 +325,33 @@ async def seed_demo_data(force: bool = False) -> bool:
             existing = await db.execute(select(HardwareMerchant).where(HardwareMerchant.id == m["id"]))
             if not existing.scalars().first():
                 db.add(HardwareMerchant(**m))
+        await db.flush()
 
         for r in COMMODITY_RATES_SEED:
             existing = await db.execute(select(CommodityRate).where(CommodityRate.id == r["id"]))
             if not existing.scalars().first():
                 db.add(CommodityRate(**r))
 
-        for d in DEALS_SEED:
-            existing = await db.execute(select(Deal).where(Deal.id == d["id"]))
-            if not existing.scalars().first():
-                db.add(Deal(**d))
-
         for p in PRODUCTS_SEED:
             existing = await db.execute(select(Product).where(Product.id == p["id"]))
             prod = existing.scalars().first()
             if not prod:
                 db.add(Product(**p))
-            elif force or prod.stock_qty <= 10:
+            elif force:
                 prod.stock_qty = 500
 
-        
+        await db.flush()
+        for product_id, rate, minimum in DEALS_SEED:
+            deal_id = f"demo_promotion_{product_id}"
+            if await db.get(Deal, deal_id) is not None:
+                continue
+            product = await db.get(Product, product_id)
+            if product.status != "approved" or product.price <= rate or (product.moq or 1) > minimum:
+                continue
+            deal = Deal(id=deal_id)
+            set_promotion_terms(deal, product, rate, minimum, datetime.now(timezone.utc) + timedelta(days=7))
+            db.add(deal)
+
         for b in BOQ_QUOTES_SEED:
             existing = await db.execute(select(BoqQuote).where(BoqQuote.id == b["id"]))
             if not existing.scalars().first():

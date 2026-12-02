@@ -1,3 +1,10 @@
+import os as _os
+
+# Never hardcode credentials. Set ADMIN_PASSWORD in your shell before running this script.
+ADMIN_PASSWORD = _os.environ.get("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise SystemExit("Set the ADMIN_PASSWORD environment variable before running this script.")
+
 import asyncio
 import httpx
 from app.core.config import settings
@@ -77,7 +84,7 @@ async def test_full_onboarding_flow():
         print("\n5. Admin Logging in to Inspect Verification Queue...")
         res_admin = await client.post(
             f"{settings.API_V1_STR}/auth/login",
-            json={"phone_or_email": "admin@materialhub.in", "password": "Gatsbyajayrenjith@9633"}
+            json={"phone_or_email": "admin@materialhub.in", "password": ADMIN_PASSWORD}
         )
         assert res_admin.status_code == 200
         admin_token = res_admin.json()["data"]["access_token"]

@@ -142,7 +142,7 @@ export const LocationServiceModal: React.FC<LocationServiceModalProps> = ({
             <div className="p-3.5 sm:p-4 rounded-2xl bg-[#141d33] border border-slate-700/60 flex items-start gap-3 shadow-2xs">
               <FaShieldHalved className="h-4.5 w-4.5 text-[#FF6500] shrink-0 mt-0.5" />
               <p className="text-xs text-slate-300 leading-relaxed font-normal">
-                Bulk construction materials (Cement bags, TMT Steel, PVC pipes) require quick delivery from verified local merchants within a <strong className="font-medium text-white">20 KM radius</strong>.
+                Find local materials and check delivery availability for your site at checkout.
               </p>
             </div>
 
@@ -193,7 +193,7 @@ export const LocationServiceModal: React.FC<LocationServiceModalProps> = ({
                     {selectedRadius === '10' && <FaCircleCheck className="h-3 w-3" />}
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-400 font-normal leading-relaxed">Same-Day Urgent Orders</p>
+                <p className="text-[11px] text-slate-400 font-normal leading-relaxed">Search nearby suppliers</p>
               </button>
 
               <button

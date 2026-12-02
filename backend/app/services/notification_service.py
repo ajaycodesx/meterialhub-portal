@@ -2,6 +2,7 @@
 
 Handles email notifications via SendGrid and SMS notifications via Twilio.
 Supports order updates, delivery notifications, OTP delivery, and alerts.
+Unconfigured providers report delivery failure without logging message contents.
 """
 
 import logging
@@ -64,8 +65,8 @@ class NotificationService:
             True if email sent successfully, False otherwise
         """
         if not self.sendgrid_client:
-            logger.warning(f"[SIMULATION] Email to {to_email}: {subject}")
-            return True
+            logger.warning("Email delivery unavailable: SendGrid is not configured")
+            return False
 
         try:
             message = self.Mail(
@@ -100,8 +101,8 @@ class NotificationService:
             True if SMS sent successfully, False otherwise
         """
         if not self.twilio_client:
-            logger.warning(f"[SIMULATION] SMS to {to_phone}: {message[:50]}...")
-            return True
+            logger.warning("SMS delivery unavailable: Twilio is not configured")
+            return False
 
         try:
             twilio_message = self.twilio_client.messages.create(

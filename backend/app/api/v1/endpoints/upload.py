@@ -54,6 +54,8 @@ async def upload_image(
         raise HTTPException(status_code=400, detail="File content does not match its image type")
 
     clean_base = re.sub(r"[^a-zA-Z0-9_\-]", "_", os.path.splitext(file.filename)[0])[:30]
+    if clean_base.lower() == "proof" or clean_base.lower().startswith("proof_"):
+        clean_base = f"image_{clean_base}"[:30]
     unique_filename = f"{clean_base}_{uuid.uuid4().hex[:8]}{ext}"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     file_path = os.path.join(UPLOAD_DIR, unique_filename)

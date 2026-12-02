@@ -55,6 +55,8 @@ services:
       ALLOWED_HOSTS: '["api.materialhub.in"]'
       BACKEND_CORS_ORIGINS: '["https://buyer.materialhub.in","https://vendor.materialhub.in","https://driver.materialhub.in","https://admin.materialhub.in"]'
       SENTRY_DSN: ${SENTRY_DSN:-}
+      ONBOARDING_CLAMAV_HOST: ${ONBOARDING_CLAMAV_HOST:-}
+      ONBOARDING_CLAMAV_PORT: ${ONBOARDING_CLAMAV_PORT:-3310}
       LOG_LEVEL: INFO
       LOG_FORMAT: json
       ENFORCE_HTTPS: "false"  # HTTPS terminated at reverse proxy/load balancer

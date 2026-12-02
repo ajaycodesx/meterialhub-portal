@@ -1,223 +1,90 @@
 'use client';
 
-import React from 'react';
-import {
-  FaIndianRupeeSign,
-  FaBuildingColumns,
-  FaShieldHalved,
-  FaCircleCheck,
-  FaClock,
-  FaArrowDown,
-  FaReceipt,
-  FaFileInvoiceDollar
-} from 'react-icons/fa6';
+import { useEffect, useState } from 'react';
+import { vendorApi, type VendorSettlementStatement } from '../../lib/api';
 import { Button } from '../ui/Button';
 
-interface VendorFinanceSectionProps {
-  settlementData: any;
-  onRefresh: () => void;
-}
+const format = (paise: number) => (paise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 
-export const VendorFinanceSection: React.FC<VendorFinanceSectionProps> = ({
-  settlementData,
-  onRefresh
-}) => {
-  const grossSales = settlementData?.grossSales || 0;
-  const platformFees = settlementData?.platformFees || grossSales * 0.05;
-  const netEarnings = settlementData?.netEarnings || grossSales * 0.95;
-  const walletBalance = settlementData?.walletBalance || netEarnings;
-  const bankDetails = settlementData?.bankDetails || {
-    bankName: 'No data',
-    accountNumberMasked: 'No data',
-    ifsc: 'No data',
-    holderName: 'No data',
-    payoutCycle: 'No data'
-  };
-  const orders = Array.isArray(settlementData?.recentSettlements) ? settlementData.recentSettlements : [];
+export function VendorFinanceSection() {
+  const [data, setData] = useState<VendorSettlementStatement | null>(null);
+  const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    vendorApi.getSettlements(page).then((value) => {
+      if (current) setData(value);
+    }).catch((failure: unknown) => {
+      if (current) setError(failure instanceof Error ? failure.message : 'Could not load your settlement statement.');
+    });
+    return () => { current = false; };
+  }, [page, revision]);
+
+  function reload(nextPage: number) {
+    setData(null);
+    setError('');
+    setPage(nextPage);
+    setRevision(value => value + 1);
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-              Gross Sales Captured
-            </span>
-            <div className="p-2.5 rounded-xl bg-slate-50 text-slate-600">
-              <FaReceipt className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-medium text-slate-900 tracking-tight">
-            ₹{grossSales.toLocaleString('en-IN')}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">Total contractor payments</span>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-              Platform Take Rate (5%)
-            </span>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-amber-600">
-              <FaFileInvoiceDollar className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-medium text-slate-900 tracking-tight">
-            ₹{platformFees.toLocaleString('en-IN')}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">MaterialHub service fee</span>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-              Net Merchant Earnings
-            </span>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-emerald-600">
-              <FaIndianRupeeSign className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-medium text-emerald-600 tracking-tight">
-            ₹{netEarnings.toLocaleString('en-IN')}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">95% authoritative payout</span>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-              Settlement Wallet
-            </span>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[#FF6500]">
-              <FaShieldHalved className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-medium text-[#FF6500] tracking-tight">
-            ₹{walletBalance.toLocaleString('en-IN')}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">Protected escrow balance</span>
-        </div>
+    <section className="space-y-5" aria-labelledby="vendor-settlement-title">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="vendor-settlement-title" className="text-base font-medium text-slate-900">Settlement statement</h2>
+        <Button size="sm" variant="secondary" onClick={() => reload(page)}>Refresh</Button>
       </div>
-
-      <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-[#FFF7F2] text-[#FF6500]">
-              <FaBuildingColumns className="h-5 w-5" />
+      {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : !data ? (
+        <p role="status" className="text-sm text-slate-600">Loading settlement statement…</p>
+      ) : <>
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ['Net earned', data.earnedPaise], ['Available balance', data.balancePaise],
+            ['Reserved for payout', data.reservedPaise], ['Paid', data.paidPaise],
+          ].map(([label, amount]) => (
+            <div key={label} className="rounded-xl border border-slate-200 bg-white p-3">
+              <dt className="text-xs text-slate-600">{label}</dt>
+              <dd className="mt-1 text-base font-medium">{format(Number(amount))}</dd>
             </div>
-            <div>
-              <h2 className="text-base font-medium text-slate-900">
-                Verified Commercial Bank Payout Destination
-              </h2>
-              <p className="text-xs text-slate-500 font-medium">
-                Direct NEFT / RTGS automatic payout beneficiary registered for wholesale clearance
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-emerald-600 flex items-center gap-1.5">
-              <FaCircleCheck className="h-3 w-3" />
-              Verified Account
-            </span>
-          </div>
+          ))}
+        </dl>
+        {data.paymentHold && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Payouts are on hold while a payment is reviewed.</p>}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+          {data.accountLastFour ? `Verified payout account ends in ${data.accountLastFour}` : 'Payout account verification pending'}
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          <div className="p-3.5 rounded-xl bg-slate-50">
-            <span className="text-slate-500 block mb-0.5">Beneficiary Bank</span>
-            <span className="font-medium text-slate-900 text-sm">{bankDetails.bankName}</span>
-          </div>
-          <div className="p-3.5 rounded-xl bg-slate-50">
-            <span className="text-slate-500 block mb-0.5">Account Number</span>
-            <span className="font-medium text-slate-900 text-sm tracking-wider">
-              {bankDetails.accountNumberMasked}
-            </span>
-          </div>
-          <div className="p-3.5 rounded-xl bg-slate-50">
-            <span className="text-slate-500 block mb-0.5">IFSC Routing Code</span>
-            <span className="font-medium text-slate-900 text-sm">{bankDetails.ifsc}</span>
-          </div>
-          <div className="p-3.5 rounded-xl bg-slate-50">
-            <span className="text-slate-500 block mb-0.5">Settlement Cycle</span>
-            <span className="font-medium text-emerald-600 text-sm">{bankDetails.payoutCycle}</span>
-          </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="mb-3 text-sm font-medium">Order entries</h3>
+          {!data.entries.length ? <p className="text-xs text-slate-600">Entries appear after delivery and payment reconciliation.</p> : (
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-600"><tr>{['Order', 'Date', 'Type', 'Commission', 'Net amount'].map(label =>
+                <th key={label} scope="col" className="p-2 whitespace-nowrap">{label}</th>
+              )}</tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.entries.map(entry => <tr key={entry.id}>
+                  <td className="p-2">{entry.orderId}</td><td className="p-2 whitespace-nowrap">{new Date(entry.createdAt).toLocaleDateString('en-IN')}</td>
+                  <td className="p-2 capitalize">{entry.kind}</td><td className="p-2">{format(entry.commissionPaise)}</td><td className="p-2">{format(entry.amountPaise)}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          )}
+          {data.totalCount > 20 && <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="outline" disabled={page === 1} onClick={() => reload(page - 1)}>Previous</Button>
+            <Button size="sm" variant="outline" disabled={page * 20 >= data.totalCount} onClick={() => reload(page + 1)}>Next</Button>
+          </div>}
         </div>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-200/80 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-medium text-slate-900">
-              Order Settlement Clearance Ledger
-            </h2>
-            <p className="text-xs text-slate-500 font-medium">
-              Itemized financial breakdown of delivered orders, platform fee deductions, and released disbursements
-            </p>
-          </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="mb-3 text-sm font-medium">Recent payouts</h3>
+          {!data.payouts.length ? <p className="text-xs text-slate-600">No payouts recorded.</p> : (
+            <ul className="divide-y divide-slate-100 text-xs">
+              {data.payouts.map(row => <li key={row.id} className="py-2">
+                {format(row.amountPaise)} · {row.state} · Account ending {row.accountLastFour}
+                {row.bankReference && <div className="break-all text-slate-600">{row.bankReference}</div>}
+              </li>)}
+            </ul>
+          )}
         </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-500 font-medium uppercase tracking-wider">
-              <tr>
-                <th className="py-3 px-4">Order ID & Date</th>
-                <th className="py-3 px-4">Buyer Site Destination</th>
-                <th className="py-3 px-4 text-right">Gross Total</th>
-                <th className="py-3 px-4 text-right">Platform Fee (5%)</th>
-                <th className="py-3 px-4 text-right">Net Merchant Payout</th>
-                <th className="py-3 px-4 text-center">Settlement Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
-              {orders.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400">
-                    <FaIndianRupeeSign className="h-10 w-10 mx-auto mb-2 text-slate-300" />
-                    <p className="text-sm font-medium">No order settlement records available</p>
-                  </td>
-                </tr>
-              ) : (
-                orders.map((o: any) => {
-                  const gross = o.grossAmount || o.totalAmount || 0;
-                  const fee = o.platformFee || gross * 0.05;
-                  const net = o.netAmount || gross * 0.95;
-
-                  return (
-                    <tr key={o.id || o.orderId} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3.5 px-4 font-medium text-slate-900">
-                        #{(o.id || o.orderId || '').slice(0, 8).toUpperCase()}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-slate-600 truncate max-w-xs">
-                        {o.buyerName || 'Contractor Site Delivery'}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right font-medium text-slate-900">
-                        ₹{gross.toLocaleString('en-IN')}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right text-rose-600 font-medium">
-                        -₹{fee.toLocaleString('en-IN')}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right font-medium text-emerald-600">
-                        ₹{net.toLocaleString('en-IN')}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
-                        <span className="text-xs font-medium text-emerald-600">
-                          Settled to Bank
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+      </>}
+    </section>
   );
-};
+}

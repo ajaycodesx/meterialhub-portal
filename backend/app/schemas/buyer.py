@@ -1,12 +1,12 @@
-from typing import List, Optional, Dict, Any, Literal
-from pydantic import BaseModel, Field
+from datetime import datetime
+from typing import Annotated, List, Optional, Dict, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.models.order import OrderStatus
 
-# Upper bound on a single line item. Keeps a client from requesting absurd
-# quantities that would distort tonnage-based truck selection and stock checks.
 MAX_LINE_QUANTITY = 10000
 
 PaymentMode = Literal["Cash on Unloading", "Wholesale B2B Credit", "Online Payment (Razorpay)"]
+DeliveryPincode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[1-9][0-9]{5}$")]
 
 
 class CommodityRateSchema(BaseModel):
@@ -20,13 +20,19 @@ class CommodityRateSchema(BaseModel):
     lastUpdated: str
 
 
-class DealSchema(BaseModel):
+class ProductPromotionSchema(BaseModel):
     id: str
+    dealRate: float
+    minQuantity: int
+    expiresAt: datetime
+
+
+class DealSchema(ProductPromotionSchema):
+    productId: str
     material: str
     brand: str
     image: str
     originalRate: float
-    dealRate: float
     unit: str
     discountPct: int
     minOrder: str
@@ -82,6 +88,7 @@ class ProductSchema(BaseModel):
     weightKg: float
     stockQty: int = 500
     merchantId: Optional[str] = None
+    promotions: List[ProductPromotionSchema] = Field(default_factory=list)
 
 
 class BuyerHomeCompositeResponse(BaseModel):
@@ -91,6 +98,14 @@ class BuyerHomeCompositeResponse(BaseModel):
     nearbyMerchants: List[MerchantSchema]
     rateTicker: List[CommodityRateSchema]
     serviceRadiusKm: int = 20
+    featuredProducts: List[ProductSchema] = []
+
+
+class ProductDetailResponse(BaseModel):
+    product: ProductSchema
+    merchant: Optional[MerchantSchema] = None
+    category: Optional[CategorySchema] = None
+    relatedProducts: List[ProductSchema] = []
 
 
 class BuyerCatalogCompositeResponse(BaseModel):
@@ -104,15 +119,28 @@ class BuyerCatalogCompositeResponse(BaseModel):
 
 
 class CartItemInput(BaseModel):
-    productId: str
-    quantity: int = Field(..., gt=0, le=MAX_LINE_QUANTITY)
+    productId: str = Field(min_length=1, max_length=50)
+    quantity: int = Field(strict=True, gt=0, le=MAX_LINE_QUANTITY)
+
+
+class DevelopmentTaxScenario(BaseModel):
+    """Explicit test assumptions. This does not represent a verified tax determination."""
+    model_config = ConfigDict(extra='forbid')
+    placeOfSupplyStateCode: str = Field(pattern=r'^[0-9]{2}$')
+    taxTreatment: Literal['cgst_sgst', 'cgst_utgst', 'igst']
+    freightTaxRateBps: int = Field(strict=True, ge=0, le=10000)
 
 
 class OrderCalculationRequest(BaseModel):
-    items: List[CartItemInput]
-    pincode: str = "682030"
-    distanceKm: float = 3.5
+    items: List[CartItemInput] = Field(min_length=1, max_length=100)
+    pincode: DeliveryPincode = "682030"
+    deliveryAddress: Optional[str] = Field(None, max_length=255)
+    distanceKm: float = Field(3.5, ge=0, le=20050, allow_inf_nan=False)
     craneNeeded: bool = False
+    merchantId: Optional[str] = None
+    deliveryLatitude: Optional[float] = Field(None, ge=-90, le=90)
+    deliveryLongitude: Optional[float] = Field(None, ge=-180, le=180)
+    developmentTaxScenario: Optional[DevelopmentTaxScenario] = None
 
 
 class OrderCalculationResponse(BaseModel):
@@ -126,6 +154,9 @@ class OrderCalculationResponse(BaseModel):
     grandTotal: float
     recommendedVehicle: str
     isDeliverable: bool = True
+    taxCalculation: Literal['legacy_estimate', 'development_scenario'] = 'legacy_estimate'
+    taxFingerprint: Optional[str] = None
+    taxDetails: Optional[Dict[str, Any]] = None
 
 
 class SiteConstraintsInput(BaseModel):
@@ -136,14 +167,16 @@ class SiteConstraintsInput(BaseModel):
 
 class OrderCreateRequest(BaseModel):
     merchantId: str
-    items: List[CartItemInput]
-    deliveryAddress: str
-    pincode: str
+    items: List[CartItemInput] = Field(min_length=1, max_length=100)
+    deliveryAddress: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    pincode: DeliveryPincode
     siteConstraints: SiteConstraintsInput
     paymentMode: PaymentMode = "Cash on Unloading"
-    # Pin the site on the map so the driver can be routed to it. Optional.
     deliveryLatitude: Optional[float] = Field(None, ge=-90, le=90)
     deliveryLongitude: Optional[float] = Field(None, ge=-180, le=180)
+    expectedGrandTotal: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
+    developmentTaxScenario: Optional[DevelopmentTaxScenario] = None
+    expectedTaxFingerprint: Optional[str] = Field(None, pattern=r'^[0-9a-f]{64}$')
 
 
 class OrderDetailResponse(BaseModel):
@@ -165,11 +198,11 @@ class OrderDetailResponse(BaseModel):
 
 
 class BoqQuoteCreateRequest(BaseModel):
-    projectName: str
-    deliveryPincode: str
-    siteAddress: str
-    rawMaterialsText: Optional[str] = None
-    fileUrl: Optional[str] = None
+    projectName: str = Field(min_length=1, max_length=150)
+    deliveryPincode: DeliveryPincode
+    siteAddress: str = Field(min_length=1, max_length=255)
+    rawMaterialsText: Optional[str] = Field(None, max_length=1000)
+    merchantIds: List[str] = Field(default_factory=list, max_length=5)
 
 
 class BoqQuoteResponse(BaseModel):
@@ -182,6 +215,9 @@ class BoqQuoteResponse(BaseModel):
     estimatedTotal: float = 0.0
     status: str = "under_review"
     createdAt: str
+    hasAttachment: bool = False
+    bids: List[Dict[str, Any]] = Field(default_factory=list)
+    acceptedBidId: Optional[str] = None
 
 
 class OrderCancelRequest(BaseModel):
@@ -191,3 +227,17 @@ class OrderCancelRequest(BaseModel):
 class OrderRatingRequest(BaseModel):
     rating: int = Field(..., ge=1, le=5)
     reviewText: Optional[str] = None
+
+
+DISPUTE_ISSUE_TYPES = ("damaged_material", "wrong_material", "short_quantity", "late_delivery", "other")
+
+
+class DisputeItemRequest(BaseModel):
+    orderItemId: str = Field(min_length=1, max_length=50)
+    quantity: int = Field(strict=True, ge=1, le=MAX_LINE_QUANTITY)
+
+
+class DisputeCreateRequest(BaseModel):
+    issueType: Literal["damaged_material", "wrong_material", "short_quantity", "late_delivery", "other"]
+    description: str = Field(..., min_length=10, max_length=1000)
+    items: list[DisputeItemRequest] = Field(default_factory=list, max_length=100)

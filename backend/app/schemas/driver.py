@@ -1,5 +1,5 @@
 from typing import List, Dict, Any, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from app.models.delivery import TripStatus
 
 
@@ -63,17 +63,23 @@ class DriverExceptionReportRequest(BaseModel):
 
 class DriverLocationUpdateRequest(BaseModel):
     tripId: Optional[str] = None
-    latitude: float
-    longitude: float
-    speedKmh: Optional[float] = None
-    heading: Optional[float] = None
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    speedKmh: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    heading: Optional[float] = Field(default=None, ge=0, le=360, allow_inf_nan=False)
 
 
 class UpdateTripStatusRequest(BaseModel):
     tripId: str
     status: TripStatus
-    currentLat: Optional[float] = None
-    currentLng: Optional[float] = None
+    currentLat: Optional[float] = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    currentLng: Optional[float] = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+
+    @model_validator(mode='after')
+    def validate_coordinates(self):
+        if (self.currentLat is None) != (self.currentLng is None):
+            raise ValueError('Latitude and longitude must be provided together')
+        return self
 
 
 class DeliveryOtpRequest(BaseModel):

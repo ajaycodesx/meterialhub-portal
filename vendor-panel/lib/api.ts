@@ -1,4 +1,60 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+
+export interface QuoteDetailedTerms {
+  items: { description: string; quantity: string; unit: string; lineAmountPaise: number; substituteFor?: string }[];
+  deliveryChargePaise: number;
+  taxPaise: number;
+  deliveryDays: number;
+}
+
+export interface StockMovementRecord {
+  id: string; kind: string; unit: string; beforeQty: number | null; afterQty: number | null;
+  deltaQty: number | null; reason: string | null; orderId: string | null; actorRole: string | null; createdAt: string;
+}
+
+export interface VendorSettlementStatement {
+  accountLastFour: string | null;
+  earnedPaise: number;
+  balancePaise: number;
+  reservedPaise: number;
+  paidPaise: number;
+  paymentHold: boolean;
+  totalCount: number;
+  entries: { id: string; orderId: string; kind: string; amountPaise: number; commissionPaise: number; createdAt: string }[];
+  payouts: { id: string; amountPaise: number; state: string; accountLastFour: string; bankReference: string | null }[];
+}
+
+export interface PromotionTerms {
+  productId: string;
+  dealRate: number;
+  minQuantity: number;
+  expiresAt: string;
+}
+
+export interface Promotion {
+  id: string;
+  productId: string | null;
+  material: string;
+  brand: string;
+  unit: string;
+  originalRate: number;
+  dealRate: number;
+  discountPct: number;
+  minOrder: string;
+  minQuantity: number | null;
+  expiresAt: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  active: boolean;
+}
+
+interface PromotionSku {
+  id: string;
+  title: string;
+  price: number;
+  unit: string;
+  moq: number;
+  merchantName: string;
+}
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -42,6 +98,20 @@ class ApiClient {
       this.token = localStorage.getItem('vendor_access_token');
     }
     return this.token;
+  }
+
+  async signOut(): Promise<void> {
+    const token = this.getToken();
+    this.setToken(null);
+    if (!token) return;
+    try {
+      await fetch(`${this.baseUrl}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      return;
+    }
   }
 
   private async request<T>(
@@ -143,18 +213,17 @@ export const authApi = {
   register: (data: { name: string; email: string; phone: string; password: string; role: string }) =>
     apiClient.post('/auth/register', data),
 
-  onboardVendor: (data: any) => apiClient.post('/auth/onboard/vendor', data),
-
-  uploadProof: async (file: File): Promise<{ url: string; filename: string }> => {
+  onboardVendor: async (application: Record<string, unknown>, proofs: Record<string, File>) => {
     const formData = new FormData();
-    formData.append('file', file);
-    const res = await fetch(`${API_BASE_URL}/auth/upload-proof`, {
+    formData.append('application', JSON.stringify(application));
+    for (const [kind, file] of Object.entries(proofs)) formData.append(kind, file);
+    const res = await fetch(`${API_BASE_URL}/auth/onboard/vendor`, {
       method: 'POST',
       body: formData,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new ApiError(res.status, data?.detail || data?.message || 'Proof upload failed');
+      throw new ApiError(res.status, data?.detail || data?.message || 'Merchant application failed');
     }
     return data.data;
   },
@@ -162,7 +231,15 @@ export const authApi = {
   getProfile: () => apiClient.get('/auth/me'),
 };
 
+export interface PromotionHistoryRecord {
+  dealId: string; dealRate: string; minQuantity: number; status: string;
+  expiresAt: string | null; observation: string; observedAt: string;
+}
+
 export const vendorApi = {
+  getStockHistory: (id: string) => apiClient.get<{ productId: string; records: StockMovementRecord[] }>(`/vendor/products/${encodeURIComponent(id)}/stock-history`),
+  getPromotionHistory: (id: string) => apiClient.get<{ records: PromotionHistoryRecord[] }>(`/vendor/products/${encodeURIComponent(id)}/promotion-history`),
+  getPriceHistory: (id: string) => apiClient.get<{ productId: string; scope: string; records: { price: string; observation: string; observedAt: string }[] }>(`/vendor/products/${encodeURIComponent(id)}/price-history`),
   getDashboard: () => apiClient.get<any>('/vendor/dashboard'),
 
   getProfile: () => apiClient.get<any>('/vendor/profile'),
@@ -219,14 +296,29 @@ export const vendorApi = {
 
   getBoqQuotes: () => apiClient.get<any[]>('/vendor/boq-quotes'),
 
-  submitBoqQuote: (quoteId: string, estimatedTotal: number, notes?: string) =>
-    apiClient.post<any>(`/vendor/boq-quotes/${quoteId}/quote`, { quoteId, estimatedTotal, notes }),
+  downloadBoqAttachment: async (quoteId: string) => {
+    const response = await fetch(`${API_BASE_URL}/buyer/boq-quotes/${encodeURIComponent(quoteId)}/attachment`, {
+      headers: { Authorization: `Bearer ${apiClient.getToken() ?? ''}` },
+    });
+    if (!response.ok) throw new Error('Could not download the BOQ attachment.');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'bill-of-quantities.pdf';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  submitBoqQuote: (quoteId: string, estimatedTotal: number, notes?: string, validForDays = 7, detailedTerms?: QuoteDetailedTerms) =>
+    apiClient.post<any>(`/vendor/boq-quotes/${quoteId}/quote`, { quoteId, estimatedTotal, notes, validForDays, detailedTerms }),
 
   getCommodityRates: () => apiClient.get<any[]>('/vendor/commodity-rates'),
 
-  getDeals: () => apiClient.get<any[]>('/vendor/deals'),
+  getDeals: () => apiClient.get<Promotion[]>('/vendor/deals'),
 
-  proposeDeal: (data: any) => apiClient.post<any>('/vendor/deals/propose', data),
+  getPromotionSkus: () => apiClient.get<PromotionSku[]>('/vendor/deals/skus'),
 
-  getSettlements: () => apiClient.get<any>('/vendor/settlements'),
+  proposeDeal: (data: PromotionTerms) => apiClient.post('/vendor/deals/propose', data),
+
+  getSettlements: (page = 1) => apiClient.get<VendorSettlementStatement>(`/vendor/settlements?page=${page}`),
 };

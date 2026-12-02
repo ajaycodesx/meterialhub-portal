@@ -1,6 +1,6 @@
 'use client';
 
-import { NoData } from '../common/NoData';
+import { DriverSettlementStatement } from './DriverSettlementStatement';
 import React from 'react';
 import {
   FaUserCheck,
@@ -71,17 +71,19 @@ export function DriverAccountTab({
                 </span>
               </div>
               <h2 className="text-base font-medium text-slate-900">
-                {isOnline ? 'Active Â· Accepting Dispatches' : 'Inactive Â· Availability Paused'}
+                {isOnline ? 'Online · Available for Deliveries' : 'Offline · Not Available'}
               </h2>
               <p className="text-xs text-slate-500 font-medium">
                 {isOnline
-                  ? 'Vendors and automated dispatch will route nearby orders to your vehicle.'
+                  ? 'You can receive nearby delivery requests.'
                   : 'Switch active when ready to receive vehicle assignments.'}
               </p>
             </div>
 
             <button
               type="button"
+              role="switch"
+              aria-checked={isOnline}
               onClick={handleToggle}
               disabled={toggling}
               aria-label={isOnline ? 'Switch to Inactive' : 'Switch to Active'}
@@ -144,12 +146,12 @@ export function DriverAccountTab({
               className="w-full py-3 px-4 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-medium rounded-2xl flex items-center justify-center gap-2 text-xs transition-colors cursor-pointer"
             >
               <FaHeadset className="h-4 w-4 text-[#FF6500]" />
-              <span>Contact Dispatch Support Hotline</span>
+              <span>Contact Support</span>
             </a>
 
             <button
               onClick={onLogout}
-              className="w-full py-3 px-4 bg-white hover:bg-rose-50/60 border border-slate-200 text-rose-700 font-medium rounded-2xl flex items-center justify-center gap-2 text-xs transition-colors cursor-pointer"
+              className="w-full py-3 px-4 hover:bg-rose-50/60 text-rose-700 font-medium rounded-2xl flex items-center justify-center gap-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
             >
               <FaArrowRightFromBracket className="h-4 w-4" />
               <span>Sign Out of Driver Account</span>
@@ -176,7 +178,7 @@ export function DriverAccountTab({
                 <span className="font-medium text-slate-900">{regNumber}</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-50">
-                <span className="text-slate-500 font-medium">Commercial Payload</span>
+                <span className="text-slate-500 font-medium">Vehicle Capacity</span>
                 <span className="font-medium text-slate-900">{payloadCapacity} Tons</span>
               </div>
               <div className="flex items-center justify-between py-1.5 border-b border-slate-50">
@@ -197,11 +199,11 @@ export function DriverAccountTab({
             <div className="flex items-center gap-2">
               <FaBuildingColumns className="h-4 w-4 text-[#FF6500]" />
               <h3 className="text-xs font-medium text-slate-900 uppercase tracking-wider">
-                Payout Bank Account
+                Payout Statement
               </h3>
             </div>
 
-            <NoData title="No payout account on file" description="Payout details are managed by MaterialHub operations." />
+            <DriverSettlementStatement />
           </div>
         </div>
       </div>

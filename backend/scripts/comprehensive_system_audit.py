@@ -1,3 +1,10 @@
+import os as _os
+
+# Never hardcode credentials. Set ADMIN_PASSWORD in your shell before running this script.
+ADMIN_PASSWORD = _os.environ.get("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise SystemExit("Set the ADMIN_PASSWORD environment variable before running this script.")
+
 import asyncio
 import os
 import sys
@@ -38,7 +45,7 @@ async def run_audit():
         print("\n[2] Testing Admin Authentication...")
         admin_login = await client.post("/auth/login", json={
             "phone_or_email": "admin@materialhub.in",
-            "password": "Gatsbyajayrenjith@9633"
+            "password": ADMIN_PASSWORD
         })
         assert admin_login.status_code == 200, f"Admin login failed: {admin_login.text}"
         admin_token = admin_login.json()["data"]["access_token"]

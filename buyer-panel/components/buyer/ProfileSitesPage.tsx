@@ -41,19 +41,23 @@ import {
   FaBoxesStacked,
   FaRotateLeft
 } from 'react-icons/fa6';
-import { UserProfile, LocationState, HardwareMerchant } from '../../types/buyer';
-import { buyerApi, apiClient } from '../../lib/api';
+import { UserProfile, LocationState, HardwareMerchant, SavedSite } from '../../types/buyer';
+import { buyerApi, authApi, apiClient } from '../../lib/api';
 import { Button } from '../ui/Button';
 import { NoData } from '../common/NoData';
 import { Input } from '../ui/Input';
+import { Modal } from '../ui/Modal';
 import { PageBanner } from './PageBanner';
 import { BoqQuoteModal } from './BoqQuoteModal';
 import { OrderRatingModal } from './OrderRatingModal';
+import { OrderDisputeModal } from './OrderDisputeModal';
+import { BuyerBillingSettings } from './BuyerBillingSettings';
 
 interface ProfileSitesPageProps {
   user: UserProfile;
   location: LocationState;
-  onOpenSiteModal: () => void;
+  onUserChange: (user: UserProfile) => void;
+  onSelectSite: (site: SavedSite) => void;
   onOpenLanguageModal: () => void;
   onLogout: () => void;
   onOpenStore: (merchant: HardwareMerchant) => void;
@@ -62,7 +66,8 @@ interface ProfileSitesPageProps {
 export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
   user,
   location,
-  onOpenSiteModal,
+  onUserChange,
+  onSelectSite,
   onOpenLanguageModal,
   onLogout,
   onOpenStore
@@ -79,17 +84,65 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
 
   const [isEditingUser, setIsEditingUser] = useState(false);
   const [userName, setUserName] = useState(user.name || '');
-  const [userPhone, setUserPhone] = useState(user.phone || '');
-  const [userEmail, setUserEmail] = useState(user.email || '');
+  const [profileError, setProfileError] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [siteDraft, setSiteDraft] = useState<SavedSite | null>(null);
+  const [removingSite, setRemovingSite] = useState<SavedSite | null>(null);
+  const [siteError, setSiteError] = useState('');
+  const [savingSite, setSavingSite] = useState(false);
   const [activeTab, setActiveTab] = useState<'sites' | 'orders' | 'boq' | 'payments' | 'wishlist' | 'settings'>('sites');
   const [isBoqModalOpen, setIsBoqModalOpen] = useState(false);
   const [ratingOrderId, setRatingOrderId] = useState<string | null>(null);
+  const [disputeOrderId, setDisputeOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [boqQuotes, setBoqQuotes] = useState<any[]>([]);
+  const [boqError, setBoqError] = useState('');
+  const [acceptingBid, setAcceptingBid] = useState<string | null>(null);
 
-  const handleSaveUser = () => {
-    setIsEditingUser(false);
-  };
+  async function handleSaveUser() {
+    setSavingProfile(true);
+    setProfileError('');
+    try {
+      const profile = await authApi.updateName(userName);
+      onUserChange({ ...user, name: profile.name });
+      setIsEditingUser(false);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'Could not save your profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function saveSite() {
+    if (!siteDraft || savingSite) return;
+    const { id, ...details } = siteDraft;
+    setSavingSite(true);
+    setSiteError('');
+    try {
+      const profile = await authApi.saveSite(details, id || undefined);
+      onUserChange({ ...user, savedAddresses: profile.saved_addresses });
+      setSiteDraft(null);
+    } catch (error) {
+      setSiteError(error instanceof Error ? error.message : 'Could not save this site.');
+    } finally {
+      setSavingSite(false);
+    }
+  }
+
+  async function deleteSite() {
+    if (!removingSite || savingSite) return;
+    setSavingSite(true);
+    setSiteError('');
+    try {
+      const profile = await authApi.deleteSite(removingSite.id);
+      onUserChange({ ...user, savedAddresses: profile.saved_addresses });
+      setRemovingSite(null);
+    } catch (error) {
+      setSiteError(error instanceof Error ? error.message : 'Could not delete this site.');
+    } finally {
+      setSavingSite(false);
+    }
+  }
 
   const STATUS_COLORS: Record<string, string> = {
     delivered: 'text-emerald-600 font-medium',
@@ -128,18 +181,32 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
       .catch(() => setRecentOrders([]));
   };
 
-  const loadBoqQuotes = () => {
+  const loadBoqQuotes = async () => {
     if (!apiClient.getToken()) return;
-    buyerApi
+    await buyerApi
       .getBoqQuotes()
       .then((data: any) => setBoqQuotes(data?.quotes ?? []))
       .catch(() => setBoqQuotes([]));
   };
 
+  async function acceptBid(quoteId: string, bidId: string) {
+    if (acceptingBid) return;
+    setAcceptingBid(bidId);
+    setBoqError('');
+    try {
+      await buyerApi.acceptBoqBid(quoteId, bidId);
+      await loadBoqQuotes();
+    } catch (error) {
+      setBoqError(error instanceof Error ? error.message : 'Could not accept this bid.');
+    } finally {
+      setAcceptingBid(null);
+    }
+  }
+
   useEffect(() => {
     loadOrders();
     loadBoqQuotes();
-  }, []);
+  }, [user.isLoggedIn]);
 
   const handleCancelOrder = async (orderId: string) => {
     if (!confirm('Are you sure you want to cancel this order? Inventory will be released back to the store.')) {
@@ -174,28 +241,28 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
         icon={
           <div className="relative shrink-0">
             <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-2xl bg-[#FF6500] text-white font-medium text-lg sm:text-xl flex items-center justify-center shadow-xs">
-              {userName.charAt(0)}
+              {user.name.charAt(0)}
             </div>
             <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-emerald-500 text-white flex items-center justify-center shadow-2xs">
               <FaCheck className="h-2 w-2 stroke-[2]" />
             </div>
           </div>
         }
-        title={userName}
+        title={user.name}
         subtitle={
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <span>Civil Contractor</span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
-            <span>GSTIN: <strong className="font-mono text-slate-800 font-medium">{user.gstin || 'Registered Contractor'}</strong></span>
+            <span>GSTIN: <strong className="font-mono text-slate-800 font-medium">{user.gstin || 'Not provided'}</strong></span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
             <span className="flex items-center gap-1">
               <FaPhone className="h-3 w-3 text-[#FF6500]" />
-              {userPhone}
+              {user.phone}
             </span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
             <span className="flex items-center gap-1">
               <FaEnvelope className="h-3 w-3 text-slate-400" />
-              {userEmail}
+              {user.email}
             </span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
             <span className="flex items-center gap-1">
@@ -208,7 +275,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
             <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-2xl shadow-xs text-xs font-medium text-slate-700">
               <FaIndianRupeeSign className="h-3.5 w-3.5 text-amber-500" />
-              <span>Procurement: <strong className="text-slate-900 font-medium">₹{totalProcurement > 0 ? totalProcurement.toLocaleString('en-IN') : '0'}</strong></span>
+              <span>Total spent: <strong className="text-slate-900 font-medium">₹{totalProcurement > 0 ? totalProcurement.toLocaleString('en-IN') : '0'}</strong></span>
             </div>
             <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-2xl shadow-xs text-xs font-medium text-slate-700">
               <FaBuilding className="h-3.5 w-3.5 text-[#FF6500]" />
@@ -219,7 +286,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
               <span>Orders: <strong className="text-slate-900 font-medium">{recentOrders.length} Placed</strong></span>
             </div>
             <button
-              onClick={() => setIsEditingUser(!isEditingUser)}
+              onClick={() => { setUserName(user.name); setProfileError(''); setIsEditingUser(!isEditingUser); }}
               className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 hover:text-[#FF6500] shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
             >
               <FaPenToSquare className="h-3 w-3 text-[#FF6500]" />
@@ -248,17 +315,18 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                   />
                   <Input
                     label="Phone Number"
-                    value={userPhone}
-                    onChange={(e) => setUserPhone(e.target.value)}
+                    value={user.phone}
+                    readOnly
                   />
                   <Input
                     label="Email Address"
-                    value={userEmail}
-                    onChange={(e) => setUserEmail(e.target.value)}
+                    value={user.email}
+                    readOnly
                   />
                 </div>
+                {profileError && <p role="alert" className="text-sm text-rose-700">{profileError}</p>}
                 <div className="flex justify-end gap-2 pt-1">
-                  <Button variant="primary" size="sm" onClick={handleSaveUser}>
+                  <Button variant="primary" size="sm" onClick={handleSaveUser} isLoading={savingProfile} disabled={!userName.trim()}>
                     Save Changes
                   </Button>
                 </div>
@@ -299,7 +367,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
               }`}
             >
               <FaFileArrowUp className={`h-3.5 w-3.5 ${activeTab === 'boq' ? 'text-[#FF6500]' : 'text-slate-500'}`} />
-              <span>BOQ Quotes ({boqQuotes.length})</span>
+              <span>Material Quotes ({boqQuotes.length})</span>
             </button>
 
             <button
@@ -354,29 +422,33 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                         My Construction Sites
                       </h2>
                       <p className="text-xs text-slate-500 font-normal mt-0.5">
-                        Manage your registered sites and access GPS, delivery and procurement details.
+                        Manage your saved sites, deliveries and orders.
                       </p>
                     </div>
                   </div>
 
-                  <Link href="/site-delivery">
                     <button
-                      onClick={onOpenSiteModal}
+                      type="button"
+                      onClick={() => { setSiteError(''); setSiteDraft({ id: '', label: '', address: '', pincode: '' }); }}
                       className="px-4 py-2 rounded-2xl bg-[#FF6500] hover:bg-[#E05800] text-white font-medium text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shrink-0"
                     >
                       <FaPlus className="h-3 w-3" />
                       <span>Add New Construction Site</span>
                     </button>
-                  </Link>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {user.savedAddresses && user.savedAddresses.length > 0 ? (
-                    user.savedAddresses.map((site: any) => (
+                    user.savedAddresses.map((site) => (
                       <div key={site.id} className="bg-white p-5 rounded-3xl shadow-xs space-y-2">
                         <h3 className="font-medium text-sm sm:text-base text-slate-900">{site.label || 'Delivery site'}</h3>
                         <p className="text-xs text-slate-600">{site.address || 'No data'}</p>
                         <p className="text-[11px] text-slate-500">Pincode {site.pincode || 'No data'}</p>
+                        <div className="flex flex-wrap gap-2 pt-2">
+                          <Button size="sm" onClick={() => onSelectSite(site)}>Use for delivery</Button>
+                          <Button size="sm" variant="outline" onClick={() => { setSiteError(''); setSiteDraft(site); }}>Edit</Button>
+                          <Button size="sm" variant="outline" onClick={() => { setSiteError(''); setRemovingSite(site); }}>Remove</Button>
+                        </div>
                       </div>
                     ))
                   ) : (
@@ -392,8 +464,8 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                       <FaTruckFast className="h-5 w-5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-medium text-slate-900 leading-tight">20 KM Radius</h4>
-                      <p className="text-[11px] text-slate-500 font-normal">Same-Day Site Unloading</p>
+                      <h4 className="text-xs font-medium text-slate-900 leading-tight">Site Delivery</h4>
+                      <p className="text-[11px] text-slate-500 font-normal">Availability confirmed at checkout</p>
                     </div>
                   </div>
 
@@ -402,8 +474,8 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                       <FaShieldHalved className="h-5 w-5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-medium text-slate-900 leading-tight">GST Tax Invoice</h4>
-                      <p className="text-[11px] text-slate-500 font-normal">100% Tax Credit Invoice</p>
+                      <h4 className="text-xs font-medium text-slate-900 leading-tight">Order Receipts</h4>
+                      <p className="text-[11px] text-slate-500 font-normal">Download from order history</p>
                     </div>
                   </div>
 
@@ -455,7 +527,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                         {recentOrders.map((ord) => (
                           <div
                             key={ord.id}
-                            onClick={() => router.push('/tracking')}
+                            onClick={() => router.push(`/tracking?orderId=${encodeURIComponent(ord.rawId || ord.id)}`)}
                             className="py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/80 px-1 rounded-xl transition-colors cursor-pointer group"
                           >
                             <div className="min-w-0">
@@ -547,7 +619,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                               <FaFileArrowUp className="h-4 w-4" />
                             </div>
                             <div>
-                              <p className="text-xs font-medium text-slate-900 group-hover:text-[#FF6500] transition-colors">Request BOQ Quote</p>
+                              <p className="text-xs font-medium text-slate-900 group-hover:text-[#FF6500] transition-colors">Request a Material Quote</p>
                               <p className="text-[10px] text-slate-400">Upload &amp; get quotation</p>
                             </div>
                           </div>
@@ -591,7 +663,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                       </div>
                       <div>
                         <p className="text-lg font-medium text-slate-900 leading-none">₹{totalProcurement > 0 ? totalProcurement.toLocaleString('en-IN') : '0'}</p>
-                        <p className="text-[10px] text-slate-400 font-medium mt-0.5">Total Procurement</p>
+                        <p className="text-[10px] text-slate-400 font-medium mt-0.5">Total Spent</p>
                         <button onClick={() => setActiveTab('payments')} className="text-[10px] text-slate-600 hover:text-[#FF6500] transition-colors font-medium mt-1 inline-flex items-center gap-0.5 cursor-pointer">
                           <span>View Details</span>
                           <FaChevronRight className="h-2 w-2" />
@@ -724,8 +796,8 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
             <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-xs space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
-                  <h2 className="text-xl font-medium text-slate-900">Material Procurement Order History</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Comprehensive audit trail of factory-direct orders, GST tax invoices, and site dispatch status</p>
+                  <h2 className="text-xl font-medium text-slate-900">Your Material Orders</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">Review your orders, receipts, and delivery status</p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => router.push('/catalog')}>
                   New Material Order
@@ -744,7 +816,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                       <p className="text-[11px] text-slate-400">Placed on {ord.date} <span className="h-2 w-px bg-slate-300 inline-block mx-1.5" /></p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-center">
-                      <span className="text-sm font-semibold text-slate-900">{ord.amount}</span>
+                      <span className="text-sm font-medium text-slate-900">{ord.amount}</span>
                       {(ord.rawStatus === 'pending' || ord.rawStatus === 'confirmed') && (
                         <button
                           type="button"
@@ -764,7 +836,16 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                           Rate Store
                         </Button>
                       )}
-                      <Button variant="primary" size="sm" onClick={() => router.push('/tracking')}>
+                      {['confirmed', 'packing', 'out_for_delivery', 'delivered'].includes(ord.rawStatus) && (
+                        <button
+                          type="button"
+                          onClick={() => setDisputeOrderId(ord.rawId || ord.id)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          Report a problem
+                        </button>
+                      )}
+                      <Button variant="primary" size="sm" onClick={() => router.push(`/tracking?orderId=${encodeURIComponent(ord.rawId || ord.id)}`)}>
                         Track Delivery
                       </Button>
                     </div>
@@ -778,11 +859,11 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
             <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-xs space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
-                  <h2 className="text-xl font-medium text-slate-900">Factory Bill of Quantities (BOQ) Quotes</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Bulk procurement schedules submitted for pre-negotiated factory wholesale pricing</p>
+                  <h2 className="text-xl font-medium text-slate-900">Your Material Quotes</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">Review the material lists you submitted for a quote.</p>
                 </div>
                 <Button variant="primary" size="sm" onClick={() => setIsBoqModalOpen(true)}>
-                  Submit New BOQ Request
+                  Request a New Quote
                 </Button>
               </div>
 
@@ -791,12 +872,12 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                   <div className="h-12 w-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
                     <FaFileArrowUp className="h-6 w-6" />
                   </div>
-                  <h3 className="text-sm font-semibold text-slate-900">No BOQ Schedules Submitted</h3>
+                  <h3 className="text-sm font-medium text-slate-900">No quote requests yet</h3>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Upload your construction drawings, material spreadsheets, or paste quantities to receive factory-direct estimates.
+                    Enter your material list or attach a PDF to request prices from stores.
                   </p>
                   <Button variant="outline" size="sm" onClick={() => setIsBoqModalOpen(true)}>
-                    Upload BOQ Schedule
+                    Request a Quote
                   </Button>
                 </div>
               ) : (
@@ -805,15 +886,15 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                     <div key={q.id} className="py-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/60 p-3 rounded-2xl transition-colors">
                       <div className="space-y-1.5 flex-1">
                         <div className="flex items-center gap-2.5">
-                          <span className="font-semibold text-slate-900 text-sm">{q.projectName || q.project_name}</span>
-                          <span className={`text-xs font-semibold ${
+                          <span className="font-medium text-slate-900 text-sm">{q.projectName || q.project_name}</span>
+                          <span className={`text-xs font-medium ${
                             q.status === 'quoted'
                               ? 'text-emerald-600'
                               : q.status === 'approved'
                               ? 'text-blue-600'
                               : 'text-amber-600'
                           }`}>
-                            {q.status === 'under_review' ? 'Under Review' : q.status === 'quoted' ? 'Quote Ready' : q.status}
+                            {q.status === 'under_review' ? 'Under Review' : q.status === 'quoted' ? 'Bids Received' : q.status}
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 font-medium line-clamp-2">
@@ -828,21 +909,44 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
 
                       <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
                         <span className="text-xs text-slate-400 font-medium">Wholesale Estimate</span>
-                        <span className="text-base font-semibold text-slate-900">
+                        <span className="text-base font-medium text-slate-900">
                           {Number(q.estimatedTotal || q.estimated_total || 0) > 0
                             ? `₹${Number(q.estimatedTotal || q.estimated_total).toLocaleString('en-IN')}`
-                            : 'Awaiting Pricing'}
+                            : Array.isArray(q.bids) && q.bids.length > 0 ? 'Quotes received' : 'Awaiting quotes'}
                         </span>
-                        {(q.fileUrl || q.file_url) && (
-                          <a
-                            href={q.fileUrl || q.file_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[11px] font-semibold text-[#FF6500] hover:underline"
+                        {q.hasAttachment && (
+                          <button type="button" onClick={() => {
+                            setBoqError('');
+                            void buyerApi.downloadBoqAttachment(q.id).catch(error => setBoqError(error.message));
+                          }}
+                            className="text-[11px] font-medium text-[#FF6500] hover:underline"
                           >
-                            View Attached File
-                          </a>
+                            Download PDF
+                          </button>
                         )}
+                        {Array.isArray(q.bids) && q.bids.map((bid: { id: string; merchantId: string; merchantName: string; estimatedTotal: number; notes?: string; createdAt: string; validUntil?: string | null; validityStatus?: string; detailedTerms?: { items: { description: string; quantity: string; unit: string; lineAmountPaise: number; substituteFor?: string | null }[]; deliveryChargePaise: number; taxPaise: number; deliveryDays: number } | null }, index: number) => (
+                          <div key={bid.id} className="rounded-lg border border-slate-200 p-2 text-xs">
+                            <p className="font-medium">{bid.merchantName} · ₹{bid.estimatedTotal.toLocaleString('en-IN')}</p>
+                            <p className="text-slate-500">{new Date(bid.createdAt).toLocaleString('en-IN')}</p>
+                            <p className="text-slate-500">{bid.validityStatus === 'unspecified' ? 'Validity not specified; ask the store for an updated quote.' : bid.validityStatus === 'expired' ? 'Quote expired; ask the store for an updated quote.' : bid.validUntil ? `Valid until ${new Date(bid.validUntil).toLocaleString('en-IN')}` : 'Validity unavailable.'}</p>
+                            {bid.detailedTerms && <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-slate-700">
+                              <p className="font-medium">Materials</p>
+                              <ul className="space-y-1">{bid.detailedTerms.items.map((item, itemIndex) => <li key={itemIndex} className="break-words">
+                                {item.description}: {item.quantity} {item.unit} · ₹{(item.lineAmountPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {item.substituteFor && <span className="block text-slate-500">Alternative for {item.substituteFor}</span>}
+                              </li>)}</ul>
+                              <p>Delivery: ₹{(bid.detailedTerms.deliveryChargePaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                              <p>Tax: ₹{(bid.detailedTerms.taxPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                              <p>Estimated delivery: {bid.detailedTerms.deliveryDays} {bid.detailedTerms.deliveryDays === 1 ? 'day' : 'days'}</p>
+                            </div>}
+                            {bid.notes && <p>{bid.notes}</p>}
+                            {q.acceptedBidId === bid.id ? <p className="font-medium text-emerald-700">Accepted</p> :
+                              q.status === 'quoted' && bid.validityStatus === 'valid' && !q.bids.slice(0, index).some((prior: { merchantId: string }) => prior.merchantId === bid.merchantId) && (
+                                <Button size="sm" variant="outline" isLoading={acceptingBid === bid.id} disabled={acceptingBid !== null}
+                                  onClick={() => void acceptBid(q.id, bid.id)}>Accept bid</Button>
+                              )}
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))}
@@ -851,6 +955,7 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
             </div>
           )}
 
+          {activeTab === 'boq' && boqError && <p role="alert" className="text-sm text-rose-700">{boqError}</p>}
           {activeTab === 'payments' && (
             <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-xs space-y-6">
               <div>
@@ -865,14 +970,11 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                       <FaLandmark className="h-4.5 w-4.5" />
                     </div>
                     <div>
-                      <h4 className="font-medium text-sm text-slate-900">HDFC Corporate Bank Account</h4>
-                      <p className="text-xs text-slate-400">Primary settlement account for GST refunds</p>
+                      <h4 className="font-medium text-sm text-slate-900">Bank account</h4>
+                      <p className="text-xs text-slate-400">Account details are not available here</p>
                     </div>
                   </div>
-                  <p className="text-sm font-medium text-slate-800">{user.bankAccount ? `A/C: ${user.bankAccount}` : 'A/C Linked via GSTIN Corporate Verification'}</p>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
-                    <FaCircleCheck className="h-3 w-3" /> Auto-Debit &amp; Refunds Active
-                  </span>
+                  <p className="text-sm font-medium text-slate-800">Contact support for payment and refund assistance.</p>
                 </div>
 
                 <div className="p-5 rounded-2xl bg-slate-50/80 space-y-3">
@@ -882,11 +984,10 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                     </div>
                     <div>
                       <h4 className="font-medium text-sm text-slate-900">B2B Wholesale Credit Limit</h4>
-                      <p className="text-xs text-slate-400">Contractor 30-Day revolving terms</p>
+                      <p className="text-xs text-slate-400">Credit is not currently available at checkout</p>
                     </div>
                   </div>
-                  <p className="text-xl font-medium text-slate-900">{user.creditLimit ? `₹${Number(user.creditLimit).toLocaleString('en-IN')}` : 'Wholesale Net-30'} <span className="text-xs text-slate-400 font-normal">Active Facility</span></p>
-                  <p className="text-xs text-slate-500">Available: <strong className="text-emerald-600">Eligible on Verified BOQ</strong> <span className="h-2 w-px bg-slate-300 inline-block mx-1.5" /> Direct Merchant Invoicing</p>
+                  <p className="text-sm font-medium text-slate-600">No active credit facility shown.</p>
                 </div>
               </div>
             </div>
@@ -926,6 +1027,8 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
                 <p className="text-xs text-slate-500 mt-0.5">Manage portal credentials and app preferences</p>
               </div>
 
+              <BuyerBillingSettings />
+
               <div className="space-y-4">
                 <div className="p-4 rounded-2xl bg-slate-50/80 flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -961,6 +1064,22 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
 
         </div>
       </section>
+      <Modal title={siteDraft?.id ? 'Edit delivery site' : 'Add delivery site'} isOpen={siteDraft !== null} onClose={() => { if (!savingSite) setSiteDraft(null); }}>
+        {siteDraft && <div className="space-y-3">
+          <Input label="Site name" maxLength={60} value={siteDraft.label} onChange={event => setSiteDraft({ ...siteDraft, label: event.target.value })} />
+          <Input label="Delivery address" maxLength={255} value={siteDraft.address} onChange={event => setSiteDraft({ ...siteDraft, address: event.target.value })} />
+          <Input label="Pincode" inputMode="numeric" maxLength={6} value={siteDraft.pincode} onChange={event => setSiteDraft({ ...siteDraft, pincode: event.target.value })} />
+          {siteError && <p role="alert" className="text-sm text-rose-700">{siteError}</p>}
+          <Button onClick={saveSite} isLoading={savingSite} disabled={!siteDraft.label.trim() || !siteDraft.address.trim() || !/^[1-9]\d{5}$/.test(siteDraft.pincode)}>Save site</Button>
+        </div>}
+      </Modal>
+      <Modal title="Remove delivery site" isOpen={removingSite !== null} onClose={() => { if (!savingSite) setRemovingSite(null); }}>
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">Remove {removingSite?.label} from your saved sites?</p>
+          {siteError && <p role="alert" className="text-sm text-rose-700">{siteError}</p>}
+          <Button onClick={deleteSite} isLoading={savingSite}>Remove site</Button>
+        </div>
+      </Modal>
       <BoqQuoteModal
         isOpen={isBoqModalOpen}
         onClose={() => setIsBoqModalOpen(false)}
@@ -972,6 +1091,12 @@ export const ProfileSitesPage: React.FC<ProfileSitesPageProps> = ({
         onClose={() => setRatingOrderId(null)}
         orderId={ratingOrderId || ''}
         onSuccess={loadOrders}
+      />
+
+      <OrderDisputeModal
+        isOpen={Boolean(disputeOrderId)}
+        onClose={() => setDisputeOrderId(null)}
+        orderId={disputeOrderId || ''}
       />
     </div>
   );

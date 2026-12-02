@@ -6,6 +6,7 @@ Handles GPS tracking, route calculation, and distance estimation using Google Ma
 import logging
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 
@@ -21,7 +22,7 @@ class MapsService:
         if settings.GOOGLE_MAPS_API_KEY:
             try:
                 import googlemaps
-                self.client = googlemaps.Client(key=settings.GOOGLE_MAPS_API_KEY)
+                self.client = googlemaps.Client(key=settings.GOOGLE_MAPS_API_KEY, timeout=8, retry_timeout=8)
                 logger.info("Google Maps client initialized successfully.")
             except Exception as e:
                 logger.error(f"Failed to initialize Google Maps client: {e}")
@@ -54,7 +55,7 @@ class MapsService:
             }
 
         try:
-            result = self.client.distance_matrix(
+            result = await run_in_threadpool(self.client.distance_matrix,
                 origins=[origin],
                 destinations=[destination],
                 mode=mode,
@@ -174,7 +175,7 @@ class MapsService:
             }
 
         try:
-            result = self.client.geocode(address)
+            result = await run_in_threadpool(self.client.geocode, address)
 
             if not result:
                 logger.error(f"Geocoding failed for address: {address}")
@@ -188,6 +189,8 @@ class MapsService:
                 "lat": location["lat"],
                 "lng": location["lng"],
                 "formatted_address": result[0]["formatted_address"],
+                "pincode": next((component["long_name"] for component in result[0].get("address_components", [])
+                                 if "postal_code" in component.get("types", [])), None),
                 "simulated": False
             }
 

@@ -1,0 +1,273 @@
+{
+  "zone_id": "${CLOUDFLARE_ZONE_ID}",
+  "account_id": "${CLOUDFLARE_ACCOUNT_ID}",
+  "page_rules": [
+    {
+      "id": "bypass-api-cache",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "api.materialhub.in/api/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache_level",
+          "value": "bypass"
+        },
+        {
+          "id": "security_level",
+          "value": "high"
+        },
+        {
+          "id": "always_use_https",
+          "value": true
+        }
+      ],
+      "priority": 1,
+      "status": "active"
+    },
+    {
+      "id": "cache-static-buyer",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "buyer.materialhub.in/_next/static/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache_level",
+          "value": "cache_everything"
+        },
+        {
+          "id": "edge_cache_ttl",
+          "value": 31536000
+        },
+        {
+          "id": "browser_cache_ttl",
+          "value": 31536000
+        }
+      ],
+      "priority": 2,
+      "status": "active"
+    },
+    {
+      "id": "cache-static-vendor",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "vendor.materialhub.in/_next/static/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache_level",
+          "value": "cache_everything"
+        },
+        {
+          "id": "edge_cache_ttl",
+          "value": 31536000
+        },
+        {
+          "id": "browser_cache_ttl",
+          "value": 31536000
+        }
+      ],
+      "priority": 3,
+      "status": "active"
+    },
+    {
+      "id": "cache-static-driver",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "driver.materialhub.in/_next/static/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache_level",
+          "value": "cache_everything"
+        },
+        {
+          "id": "edge_cache_ttl",
+          "value": 31536000
+        },
+        {
+          "id": "browser_cache_ttl",
+          "value": 31536000
+        }
+      ],
+      "priority": 4,
+      "status": "active"
+    },
+    {
+      "id": "cache-static-admin",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "admin.materialhub.in/_next/static/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "cache_level",
+          "value": "cache_everything"
+        },
+        {
+          "id": "edge_cache_ttl",
+          "value": 31536000
+        },
+        {
+          "id": "browser_cache_ttl",
+          "value": 31536000
+        }
+      ],
+      "priority": 5,
+      "status": "active"
+    },
+    {
+      "id": "always-https-global",
+      "targets": [
+        {
+          "target": "url",
+          "constraint": {
+            "operator": "matches",
+            "value": "http://*.materialhub.in/*"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "always_use_https",
+          "value": true
+        }
+      ],
+      "priority": 6,
+      "status": "active"
+    }
+  ],
+  "minify": {
+    "js": true,
+    "css": true,
+    "html": true
+  },
+  "transform_rules": [
+    {
+      "id": "rewrite-cf-connecting-ip",
+      "description": "Pass real visitor IP from Cloudflare to origin",
+      "action": {
+        "type": "rewrite",
+        "value": {
+          "headers": {
+            "set": {
+              "X-Real-IP": "{http.request.headers.CF-Connecting-IP}"
+            }
+          }
+        }
+      },
+      "expression": "true",
+      "enabled": true
+    }
+  ],
+  "firewall_rules": [
+    {
+      "id": "block-non-cf-on-api",
+      "description": "Block direct origin access bypassing Cloudflare on API domain",
+      "filter": {
+        "expression": "(http.host eq \"api.materialhub.in\" and not ip.src in $cf_ips)"
+      },
+      "action": "block",
+      "enabled": false
+    },
+    {
+      "id": "rate-limit-login",
+      "description": "Rate limit login endpoint at Cloudflare edge",
+      "filter": {
+        "expression": "(http.host eq \"api.materialhub.in\" and http.request.uri.path eq \"/api/v1/auth/login\")"
+      },
+      "action": "challenge",
+      "enabled": true
+    }
+  ],
+  "cache_rules": [
+    {
+      "id": "cache-images-global",
+      "description": "Cache image assets across all panel domains for 1 year",
+      "expression": "(http.host in {\"buyer.materialhub.in\" \"vendor.materialhub.in\" \"driver.materialhub.in\" \"admin.materialhub.in\"} and http.request.uri.path matches \"\\.(png|jpg|jpeg|gif|svg|webp|ico)$\")",
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "cache": true,
+        "edge_ttl": {
+          "mode": "override_origin",
+          "default": 31536000
+        },
+        "browser_ttl": {
+          "mode": "override_origin",
+          "default": 31536000
+        },
+        "serve_stale": {
+          "disable_stale_while_updating": false
+        }
+      },
+      "enabled": true
+    },
+    {
+      "id": "cache-fonts-global",
+      "description": "Cache font assets across all panel domains for 1 year",
+      "expression": "(http.host in {\"buyer.materialhub.in\" \"vendor.materialhub.in\" \"driver.materialhub.in\" \"admin.materialhub.in\"} and http.request.uri.path matches \"\\.(woff2|woff|ttf|eot)$\")",
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "cache": true,
+        "edge_ttl": {
+          "mode": "override_origin",
+          "default": 31536000
+        },
+        "browser_ttl": {
+          "mode": "override_origin",
+          "default": 31536000
+        }
+      },
+      "enabled": true
+    }
+  ],
+  "geo_routing": {
+    "enabled": true,
+    "rules": [
+      {
+        "id": "india-to-mumbai",
+        "country_codes": ["IN"],
+        "origin": "ap-south-1.materialhub.in",
+        "description": "Route Indian traffic to Mumbai region"
+      },
+      {
+        "id": "sea-to-singapore",
+        "country_codes": ["SG", "MY", "TH", "ID", "PH", "VN", "MM", "KH", "LA", "BN"],
+        "origin": "ap-southeast-1.materialhub.in",
+        "description": "Route South-East Asia traffic to Singapore region"
+      },
+      {
+        "id": "default-mumbai",
+        "country_codes": ["*"],
+        "origin": "ap-south-1.materialhub.in",
+        "description": "Default fallback to Mumbai region"
+      }
+    ]
+  }
+}

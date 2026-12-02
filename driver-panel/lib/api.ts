@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -44,6 +44,20 @@ class ApiClient {
       this.token = localStorage.getItem('driver_access_token') || localStorage.getItem('access_token');
     }
     return this.token;
+  }
+
+  async signOut(): Promise<void> {
+    const token = this.getToken();
+    this.setToken(null);
+    if (!token) return;
+    try {
+      await fetch(`${this.baseUrl}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      return;
+    }
   }
 
   private async request<T>(
@@ -96,10 +110,11 @@ class ApiClient {
     return this.request<T>(endpoint, { method: 'GET' });
   }
 
-  async post<T>(endpoint: string, body?: any): Promise<T> {
+  async post<T>(endpoint: string, body?: any, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers,
     });
   }
 
@@ -124,18 +139,17 @@ export const authApi = {
   register: (data: { name: string; email: string; phone: string; password: string; role: string }) =>
     apiClient.post('/auth/register', data),
 
-  onboardDriver: (data: any) => apiClient.post('/auth/onboard/driver', data),
-
-  uploadProof: async (file: File): Promise<{ url: string; filename: string }> => {
+  onboardDriver: async (application: Record<string, unknown>, proofs: Record<string, File>) => {
     const formData = new FormData();
-    formData.append('file', file);
-    const res = await fetch(`${API_BASE_URL}/auth/upload-proof`, {
+    formData.append('application', JSON.stringify(application));
+    for (const [kind, file] of Object.entries(proofs)) formData.append(kind, file);
+    const res = await fetch(`${API_BASE_URL}/auth/onboard/driver`, {
       method: 'POST',
       body: formData,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new ApiError(res.status, data?.detail || data?.message || 'Proof upload failed');
+      throw new ApiError(res.status, data?.detail || data?.message || 'Driver application failed');
     }
     return data.data;
   },
@@ -144,6 +158,7 @@ export const authApi = {
 };
 
 export const driverApi = {
+  getSettlements: (page = 1) => apiClient.get<DriverSettlementStatement>(`/driver/settlements?page=${page}`),
   getFeed: (driverId?: string) =>
     apiClient.get<any>(`/driver/feed${driverId ? `?driver_id=${driverId}` : ''}`),
 
@@ -182,6 +197,21 @@ export const driverApi = {
   requestDeliveryOtp: (tripId: string) =>
     apiClient.post('/driver/request-delivery-otp', { tripId }),
 
+  collectCash: (tripId: string, amountPaise: number, key: string) =>
+    apiClient.post(`/driver/trips/${encodeURIComponent(tripId)}/cash`, { amountPaise }, { 'Idempotency-Key': key }),
+
   verifyDeliveryOtp: (tripId: string, otp: string) =>
     apiClient.post('/driver/verify-delivery-otp', { tripId, otp }),
 };
+
+export interface DriverSettlementStatement {
+  accountLastFour: string | null;
+  earnedPaise: number;
+  balancePaise: number;
+  reservedPaise: number;
+  paidPaise: number;
+  paymentHold: boolean;
+  totalCount: number;
+  entries: { id: string; orderId: string; amountPaise: number; createdAt: string }[];
+  payouts: { id: string; amountPaise: number; state: string; bankReference: string | null }[];
+}

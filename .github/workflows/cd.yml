@@ -44,6 +44,7 @@ jobs:
       - name: Build and push Docker images
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          NEXT_PUBLIC_API_URL: https://api-staging.materialhub.in/api/v1
           ECR_REPOSITORY_BACKEND: materialhub-backend-staging
           ECR_REPOSITORY_BUYER: materialhub-buyer-staging
           ECR_REPOSITORY_VENDOR: materialhub-vendor-staging
@@ -56,32 +57,44 @@ jobs:
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_BACKEND:$IMAGE_TAG
 
           # Build and push buyer panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG -f buyer-panel/Dockerfile buyer-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG -f buyer-panel/Dockerfile buyer-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG
 
           # Build and push vendor panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG -f vendor-panel/Dockerfile vendor-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG -f vendor-panel/Dockerfile vendor-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG
 
           # Build and push driver panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG -f driver-panel/Dockerfile driver-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG -f driver-panel/Dockerfile driver-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG
 
           # Build and push admin panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG -f admin-panel/Dockerfile admin-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG -f admin-panel/Dockerfile admin-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG
 
       - name: Deploy to staging server
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
         with:
+          envs: ECR_REGISTRY,IMAGE_TAG
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           script: |
             cd /opt/materialhub-staging
-            docker-compose -f docker-compose.staging.yml pull
-            docker-compose -f docker-compose.staging.yml up -d
-            docker-compose -f docker-compose.staging.yml exec -T backend alembic upgrade head
+            set -eu
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+            export MATERIALHUB_BACKEND_IMAGE="$ECR_REGISTRY/materialhub-backend-staging:$IMAGE_TAG"
+            export MATERIALHUB_BUYER_IMAGE="$ECR_REGISTRY/materialhub-buyer-staging:$IMAGE_TAG"
+            export MATERIALHUB_VENDOR_IMAGE="$ECR_REGISTRY/materialhub-vendor-staging:$IMAGE_TAG"
+            export MATERIALHUB_DRIVER_IMAGE="$ECR_REGISTRY/materialhub-driver-staging:$IMAGE_TAG"
+            export MATERIALHUB_ADMIN_IMAGE="$ECR_REGISTRY/materialhub-admin-staging:$IMAGE_TAG"
+            docker compose -f docker-compose.staging.yml pull
+            docker compose -f docker-compose.staging.yml up -d --wait postgres redis
+            docker compose -f docker-compose.staging.yml run --rm --no-deps backend alembic upgrade head
+            docker compose -f docker-compose.staging.yml up -d --no-build --wait
 
       - name: Run smoke tests
         run: |
@@ -113,6 +126,7 @@ jobs:
       - name: Build and push Docker images
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          NEXT_PUBLIC_API_URL: https://api.materialhub.in/api/v1
           ECR_REPOSITORY_BACKEND: materialhub-backend-prod
           ECR_REPOSITORY_BUYER: materialhub-buyer-prod
           ECR_REPOSITORY_VENDOR: materialhub-vendor-prod
@@ -125,19 +139,19 @@ jobs:
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_BACKEND:$IMAGE_TAG
 
           # Build and push buyer panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG -f buyer-panel/Dockerfile buyer-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG -f buyer-panel/Dockerfile buyer-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_BUYER:$IMAGE_TAG
 
           # Build and push vendor panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG -f vendor-panel/Dockerfile vendor-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG -f vendor-panel/Dockerfile vendor-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_VENDOR:$IMAGE_TAG
 
           # Build and push driver panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG -f driver-panel/Dockerfile driver-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG -f driver-panel/Dockerfile driver-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_DRIVER:$IMAGE_TAG
 
           # Build and push admin panel
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG -f admin-panel/Dockerfile admin-panel
+          docker build --build-arg NEXT_PUBLIC_API_URL -t $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG -f admin-panel/Dockerfile admin-panel
           docker push $ECR_REGISTRY/$ECR_REPOSITORY_ADMIN:$IMAGE_TAG
 
       - name: Create database backup before deployment
@@ -152,15 +166,27 @@ jobs:
 
       - name: Deploy to production server
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
         with:
+          envs: ECR_REGISTRY,IMAGE_TAG
           host: ${{ secrets.PRODUCTION_HOST }}
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
           script: |
             cd /opt/materialhub-prod
-            docker-compose -f docker-compose.prod.yml pull
-            docker-compose -f docker-compose.prod.yml up -d
-            docker-compose -f docker-compose.prod.yml exec -T backend alembic upgrade head
+            set -eu
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+            export MATERIALHUB_BACKEND_IMAGE="$ECR_REGISTRY/materialhub-backend-prod:$IMAGE_TAG"
+            export MATERIALHUB_BUYER_IMAGE="$ECR_REGISTRY/materialhub-buyer-prod:$IMAGE_TAG"
+            export MATERIALHUB_VENDOR_IMAGE="$ECR_REGISTRY/materialhub-vendor-prod:$IMAGE_TAG"
+            export MATERIALHUB_DRIVER_IMAGE="$ECR_REGISTRY/materialhub-driver-prod:$IMAGE_TAG"
+            export MATERIALHUB_ADMIN_IMAGE="$ECR_REGISTRY/materialhub-admin-prod:$IMAGE_TAG"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --wait postgres redis
+            docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic upgrade head
+            docker compose -f docker-compose.prod.yml up -d --no-build --wait
 
       - name: Run smoke tests
         run: |

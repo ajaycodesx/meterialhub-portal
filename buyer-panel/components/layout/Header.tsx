@@ -1,22 +1,21 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   FaLocationDot,
   FaMagnifyingGlass,
-  FaMicrophone,
   FaChevronDown,
   FaUser,
   FaBagShopping,
   FaRightFromBracket,
-  FaCreditCard,
   FaMapLocationDot
 } from 'react-icons/fa6';
 import { FiBell, FiShoppingCart } from 'react-icons/fi';
 import { LocationState, UserProfile } from '../../types/buyer';
 import { Select } from '../ui/Select';
+import { apiClient, buyerApi } from '../../lib/api';
 
 interface HeaderProps {
   location: LocationState;
@@ -39,24 +38,48 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   onOpenProfileSites,
   onNavigate,
-  cartCount = 1
+  cartCount = 0
 }) => {
   const router = useRouter();
-  const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
-  const handleVoiceSearch = () => {
-    setIsListeningVoice(true);
-    setTimeout(() => {
-      setSearchQuery('UltraTech Cement 53 Grade');
-      setIsListeningVoice(false);
-      router.push('/catalog');
-    }, 1500);
-  };
+  useEffect(() => {
+    setUnreadNotifications(0);
+    if (!user.isLoggedIn) {
+      return;
+    }
+    let active = true;
+    let latestRequest = 0;
+    const refresh = async () => {
+      const token = apiClient.getToken();
+      const request = ++latestRequest;
+      if (!token) return;
+      try {
+        const result = await buyerApi.getNotifications(0, 1);
+        if (active && request === latestRequest && token === apiClient.getToken()) {
+          setUnreadNotifications(result.unreadCount);
+        }
+      } catch {
+        // Leave the last known count in place if the connection is unavailable.
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('buyer-notifications-changed', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('buyer-notifications-changed', refresh);
+    };
+  }, [user.isLoggedIn, user.email]);
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    router.push('/catalog');
+    const query = searchQuery.trim();
+    router.push(query ? `/catalog?query=${encodeURIComponent(query)}` : '/catalog');
   };
 
   return (
@@ -115,24 +138,15 @@ export const Header: React.FC<HeaderProps> = ({
             <FaMagnifyingGlass className="h-4 w-4 text-slate-400 ml-3 shrink-0" />
             <input
               type="text"
+              aria-label="Search materials"
+              maxLength={120}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Cement, Steel, Sand..."
               className="w-full h-full pl-3 pr-2 text-xs font-normal text-slate-900 placeholder-slate-400 focus:outline-none bg-transparent"
             />
             
-            <button
-              type="button"
-              onClick={handleVoiceSearch}
-              className={`h-8 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
-                isListeningVoice 
-                  ? 'bg-red-500 text-white shadow-xs animate-pulse' 
-                  : 'bg-[#0d1527] text-white hover:bg-[#1a253d] shadow-2xs'
-              }`}
-            >
-              <FaMicrophone className={`h-3 w-3 ${isListeningVoice ? 'text-white' : 'text-[#FF6500]'}`} />
-              <span className="font-medium text-xs">{isListeningVoice ? 'Listening...' : 'Voice Search'}</span>
-            </button>
+            <button type="submit" className="h-8 rounded-lg bg-[#0d1527] px-3 text-xs text-white">Search</button>
           </form>
 
           <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-3.5 shrink-0">
@@ -177,9 +191,9 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <div className="px-4 py-2.5 border-b border-slate-100">
                 <p className="text-xs font-medium text-slate-900">{user.isLoggedIn ? user.name : 'Sign in'}</p>
-                <p className="text-xs text-slate-500 font-normal">{user.phone || 'No data'}</p>
+                <p className="text-xs text-slate-500 font-normal">{user.isLoggedIn ? user.phone : 'Access your orders and saved sites'}</p>
               </div>
-              <div className="py-1">
+              {user.isLoggedIn && <div className="py-1">
                 <Link 
                   href="/profile"
                   onClick={() => { onNavigate?.('profile_sites'); onOpenProfileSites?.(); }} 
@@ -198,20 +212,12 @@ export const Header: React.FC<HeaderProps> = ({
 
                 <Link 
                   href="/profile"
-                  onClick={() => { onNavigate?.('profile_sites'); onOpenProfileSites?.(); }} 
-                  className="w-full flex items-center gap-3 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#FF6500] cursor-pointer"
-                >
-                  <FaCreditCard className="h-3.5 w-3.5" /> Connected Bank / Credit
-                </Link>
-
-                <Link 
-                  href="/site-delivery"
-                  onClick={() => { onNavigate?.('site_delivery_page'); }} 
+                  onClick={() => { onNavigate?.('profile_sites'); }}
                   className="w-full flex items-center gap-3 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#FF6500] cursor-pointer"
                 >
                   <FaMapLocationDot className="h-3.5 w-3.5" /> Saved Site Addresses
                 </Link>
-              </div>
+              </div>}
               <div className="border-t border-slate-100 pt-1">
                 {user.isLoggedIn ? (
                   <button
@@ -234,12 +240,13 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="h-7 w-[1px] bg-slate-700/80 mx-1 sm:mx-2 hidden sm:block shrink-0" />
 
             <button
-              onClick={() => router.push('/tracking')}
+              onClick={() => router.push('/notifications')}
               className="relative p-1 sm:p-1.5 text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0"
               title="Notifications"
+              aria-label={unreadNotifications ? `Notifications, ${unreadNotifications} unread` : 'Notifications'}
             >
               <FiBell className="h-5 w-5 sm:h-6 sm:w-6 text-slate-200" />
-              <span className="absolute top-0.5 right-0.5 sm:top-1 sm:right-1 h-2 w-2 rounded-xs bg-[#FF6500]" />
+              {unreadNotifications > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#FF6500] px-1 text-[9px] font-semibold leading-none text-white">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
             </button>
 
             <Link 
@@ -251,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({
               <FiShoppingCart className="h-5 w-5 sm:h-6 sm:w-6 text-white shrink-0" />
               <span className="text-base font-medium text-white hidden sm:inline tracking-tight">Cart</span>
               <span className="h-5 w-5 sm:h-6 sm:w-6 rounded-lg sm:rounded-xl bg-[#FF6500] text-white text-[10px] sm:text-xs font-medium flex items-center justify-center shadow-xs shrink-0">
-                {cartCount > 0 ? cartCount : 1}
+                {cartCount}
               </span>
             </Link>
 
@@ -263,21 +270,14 @@ export const Header: React.FC<HeaderProps> = ({
             <FaMagnifyingGlass className="h-3.5 w-3.5 text-slate-400 mr-2 shrink-0" />
             <input
               type="text"
+              aria-label="Search materials"
+              maxLength={120}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Cement, Steel, Sand..."
               className="w-full h-full text-xs font-normal text-slate-900 placeholder-slate-400 focus:outline-none bg-transparent"
             />
-            <button
-              type="button"
-              onClick={handleVoiceSearch}
-              className={`h-7 px-2.5 rounded-lg text-[10px] font-medium flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
-                isListeningVoice ? 'bg-red-500 text-white animate-pulse' : 'bg-[#0d1527] text-white'
-              }`}
-            >
-              <FaMicrophone className={`h-2.5 w-2.5 ${isListeningVoice ? 'text-white' : 'text-[#FF6500]'}`} />
-              <span>{isListeningVoice ? 'Listening...' : 'Voice'}</span>
-            </button>
+            <button type="submit" className="h-7 rounded-lg bg-[#0d1527] px-2.5 text-[10px] text-white">Search</button>
           </form>
         </div>
 

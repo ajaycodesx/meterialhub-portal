@@ -1,4 +1,3 @@
-import uuid
 import pytest
 from httpx import AsyncClient
 from app.core.config import settings
@@ -111,7 +110,14 @@ async def test_buyer_delivered_order_rating(async_client: AsyncClient):
         json={"status": "delivered"},
         headers=admin_headers
     )
-    assert update_res.status_code == 200
+    assert update_res.status_code == 409
+    from sqlalchemy import update
+    from app.core.database import AsyncSessionLocal
+    from app.models.order import Order, OrderStatus
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(Order).where(Order.id == order_id).values(status=OrderStatus.DELIVERED))
+        await db.commit()
 
     rate_res = await async_client.post(
         f"{API}/buyer/orders/{order_id}/rate",
@@ -122,3 +128,18 @@ async def test_buyer_delivered_order_rating(async_client: AsyncClient):
     assert rate_res.json()["data"]["rated"] is True
     assert rate_res.json()["data"]["rating"] == 5
 
+
+
+async def test_buyer_product_detail(async_client: AsyncClient):
+    res = await async_client.get(f"{API}/buyer/products/p1")
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["product"]["id"] == "p1"
+    assert data["product"]["category"] == "cement"
+    assert "UltraTech" in data["product"]["title"]
+    assert "product" in data
+    assert "relatedProducts" in data
+    assert isinstance(data["relatedProducts"], list)
+
+    not_found_res = await async_client.get(f"{API}/buyer/products/non_existent_sku_999")
+    assert not_found_res.status_code == 404

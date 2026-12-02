@@ -47,6 +47,7 @@ services:
   # FastAPI Backend Service
   # ----------------------------------------------------------------------------
   backend:
+    image: ${MATERIALHUB_BACKEND_IMAGE:-materialhub/backend:staging}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -70,7 +71,20 @@ services:
       AUTO_SEED_DEV_DATA: "false"
       LOG_LEVEL: INFO
       LOG_FORMAT: json
+      ONBOARDING_CLAMAV_HOST: ${ONBOARDING_CLAMAV_HOST:-}
+      ONBOARDING_CLAMAV_PORT: ${ONBOARDING_CLAMAV_PORT:-3310}
       ENFORCE_HTTPS: "false"  # SSL terminated at reverse proxy
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      COD_ENABLED: ${COD_ENABLED:-false}
+      SETTLEMENT_RELEASE_ENABLED: ${SETTLEMENT_RELEASE_ENABLED:-false}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      SENDGRID_FROM_EMAIL: ${SENDGRID_FROM_EMAIL:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -86,9 +100,12 @@ services:
   # Buyer Panel Frontend
   # ----------------------------------------------------------------------------
   buyer-panel:
+    image: ${MATERIALHUB_BUYER_IMAGE:-materialhub/buyer:staging}
     build:
       context: ../../buyer-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     container_name: materialhub-staging-buyer
     restart: unless-stopped
     environment:
@@ -106,9 +123,12 @@ services:
   # Vendor Panel Frontend
   # ----------------------------------------------------------------------------
   vendor-panel:
+    image: ${MATERIALHUB_VENDOR_IMAGE:-materialhub/vendor:staging}
     build:
       context: ../../vendor-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     container_name: materialhub-staging-vendor
     restart: unless-stopped
     environment:
@@ -126,9 +146,12 @@ services:
   # Driver Panel Frontend
   # ----------------------------------------------------------------------------
   driver-panel:
+    image: ${MATERIALHUB_DRIVER_IMAGE:-materialhub/driver:staging}
     build:
       context: ../../driver-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     container_name: materialhub-staging-driver
     restart: unless-stopped
     environment:
@@ -146,9 +169,12 @@ services:
   # Admin Panel Frontend
   # ----------------------------------------------------------------------------
   admin-panel:
+    image: ${MATERIALHUB_ADMIN_IMAGE:-materialhub/admin:staging}
     build:
       context: ../../admin-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     container_name: materialhub-staging-admin
     restart: unless-stopped
     environment:

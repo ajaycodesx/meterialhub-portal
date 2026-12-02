@@ -37,8 +37,8 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
               <FaTruckFast className="h-4 w-4" />
             </div>
             <div>
-              <h4 className="text-xs font-medium text-slate-900 leading-tight">20 KM Radius</h4>
-              <p className="text-xs text-slate-500 font-normal">Same-Day Site Unloading</p>
+              <h4 className="text-xs font-medium text-slate-900 leading-tight">Site Delivery</h4>
+              <p className="text-xs text-slate-500 font-normal">Availability confirmed at checkout</p>
             </div>
           </div>
 
@@ -47,8 +47,8 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
               <FaShieldHalved className="h-4 w-4" />
             </div>
             <div>
-              <h4 className="text-xs font-medium text-slate-900 leading-tight">GST Tax Invoice</h4>
-              <p className="text-xs text-slate-500 font-normal">100% Tax Credit Invoice</p>
+              <h4 className="text-xs font-medium text-slate-900 leading-tight">Order Receipts</h4>
+              <p className="text-xs text-slate-500 font-normal">Download from order history</p>
             </div>
           </div>
 
@@ -99,7 +99,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
             </div>
 
             <p className="text-xs text-slate-600 font-normal leading-relaxed">
-              MaterialHub connects contractors and builders directly with local hardware merchants for factory-rate Cement, TMT Steel Rods, PVC Pipes, Paints, and Electrical supplies.
+              MaterialHub helps builders find cement, TMT steel, PVC pipes, paint and electrical supplies from local stores.
             </p>
 
             <div className="pt-1 space-y-2 w-full flex flex-col items-center sm:items-start">
@@ -181,7 +181,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
                   </div>
                   <div>
                     <div className="text-xs font-medium text-slate-900">Become a Vendor</div>
-                    <div className="text-xs text-slate-500 font-normal">Hardware Store Onboarding</div>
+                    <div className="text-xs text-slate-500 font-normal">Register your store</div>
                   </div>
                 </div>
                 <FaChevronRight className="h-3 w-3 text-[#FF6500]" />
@@ -199,7 +199,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
                   </div>
                   <div>
                     <div className="text-xs font-medium text-slate-900">Logistics Partner</div>
-                    <div className="text-xs text-slate-500 font-normal">Driver &amp; Fleet Onboarding</div>
+                    <div className="text-xs text-slate-500 font-normal">Join as a driver</div>
                   </div>
                 </div>
                 <FaChevronRight className="h-3 w-3 text-emerald-600" />
@@ -211,10 +211,11 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
 
         <div className="bg-white px-4 py-3 rounded-2xl shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <p className="text-xs text-slate-500 font-normal text-center sm:text-left">
-            © 2026 MaterialHub Technologies. All rights reserved.
+            © 2026 MaterialHub. All rights reserved.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-xs font-normal text-slate-500">
+            <Link href="/business-information" className="hover:text-[#FF6500]">Business details &amp; policies</Link>
             <button
               onClick={onOpenLanguageModal}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#FF6500] transition-colors cursor-pointer shrink-0"
@@ -227,7 +228,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenLanguageModal, currentLang
             <span className="h-3 w-px bg-slate-300 inline-block" />
             <span>NetBanking</span>
             <span className="h-3 w-px bg-slate-300 inline-block" />
-            <span>B2B Credit</span>
+            <span>Payment options at checkout</span>
           </div>
         </div>
 

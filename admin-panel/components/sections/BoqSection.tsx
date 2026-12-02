@@ -27,7 +27,6 @@ const BOQ_STATUS_OPTIONS: SelectOption[] = [
 const UPDATE_STATUS_OPTIONS: SelectOption[] = [
   { label: 'Under Review', value: 'under_review' },
   { label: 'Quoted (Estimate Ready)', value: 'quoted' },
-  { label: 'Approved by Contractor', value: 'approved' },
   { label: 'Rejected', value: 'rejected' }
 ];
 
@@ -60,7 +59,7 @@ export const BoqSection: React.FC = () => {
       setQuotes(res.quotes || []);
       setTotalCount(res.totalCount || 0);
     } catch (err: any) {
-      setError(err.message || 'Failed to load BOQ quotes');
+      setError(err.message || 'Could not load material quotes');
     } finally {
       setLoading(false);
     }
@@ -83,11 +82,11 @@ export const BoqSection: React.FC = () => {
     try {
       await adminApi.updateBoqQuote(activeQuote.id, targetStatus, estimatedTotal);
       setModalOpen(false);
-      setActionSuccess(`BOQ Quote #${activeQuote.id} updated`);
+      setActionSuccess(`Quote #${activeQuote.id} updated`);
       fetchQuotes();
       setTimeout(() => setActionSuccess(null), 3000);
     } catch (err: any) {
-      setError(err.message || 'Failed to update BOQ quote');
+      setError(err.message || 'Could not update the quote');
     } finally {
       setSubmitting(false);
     }
@@ -115,7 +114,7 @@ export const BoqSection: React.FC = () => {
 
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-medium text-slate-900">Contractor BOQ Bulk Quotes</h2>
+          <h2 className="text-sm font-medium text-slate-900">Material Quote Requests</h2>
           <p className="text-xs text-slate-500">Review multi-ton material project lists submitted by builders</p>
         </div>
 
@@ -151,13 +150,13 @@ export const BoqSection: React.FC = () => {
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
                     <FaSpinner className="h-5 w-5 animate-spin mx-auto mb-2 text-[#FF6500]" />
-                    <p className="font-medium">Loading BOQ quotes...</p>
+                    <p className="font-medium">Loading quote requests...</p>
                   </td>
                 </tr>
               ) : quotes.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
-                    No BOQ quotes recorded.
+                    No quote requests yet.
                   </td>
                 </tr>
               ) : (
@@ -176,7 +175,11 @@ export const BoqSection: React.FC = () => {
                       <p className="text-[11px] text-slate-400">Pincode: {q.deliveryPincode}</p>
                     </td>
                     <td className="py-3.5 text-slate-600">
-                      <p className="truncate max-w-[220px]">{q.rawMaterialsText || 'Project specification document uploaded'}</p>
+                      <p className="truncate max-w-[220px]">{q.rawMaterialsText || (q.hasAttachment ? 'Project specification attached' : 'No materials schedule')}</p>
+                      {q.hasAttachment && <button type="button" className="text-xs text-orange-700 underline" onClick={() => {
+                        setError(null);
+                        void adminApi.downloadBoqAttachment(q.id).catch(error => setError(error.message));
+                      }}>Download PDF</button>}
                     </td>
                     <td className="py-3.5 text-right font-medium text-slate-900">
                       INR {(q.estimatedTotal || 0).toLocaleString('en-IN')}
@@ -187,14 +190,14 @@ export const BoqSection: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3.5 pr-4 text-right">
-                      <Button
+                      {!q.acceptedBidId && q.status !== 'approved' && <Button
                         size="sm"
                         variant="outline"
                         onClick={() => openEditModal(q)}
                         icon={<FaPen />}
                       >
                         Quote / Review
-                      </Button>
+                      </Button>}
                     </td>
                   </tr>
                 ))
@@ -234,7 +237,7 @@ export const BoqSection: React.FC = () => {
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Review & Quote BOQ Estimate"
+        title="Review Quote Request"
         subtitle={`Project: ${activeQuote?.projectName}`}
         maxWidth="md"
         footer={

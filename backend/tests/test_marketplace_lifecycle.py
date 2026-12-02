@@ -5,7 +5,7 @@ from app.core.security import create_access_token
 
 pytestmark = pytest.mark.asyncio
 
-async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, monkeypatch):
+async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, monkeypatch, caplog):
     from tests.helpers import use_simulated_gateway
     use_simulated_gateway(monkeypatch)
     buyer_token = create_access_token(subject="u_buyer_1")
@@ -93,8 +93,8 @@ async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, 
         f"{settings.API_V1_STR}/payment/verify",
         json={
             "razorpay_order_id": razorpay_order_id,
-            "razorpay_payment_id": f"pay_{order_id}",
-            "razorpay_signature": "simulated_valid_sig"
+            "razorpay_payment_id": f"pay_sim_{order_id}",
+            "razorpay_signature": "sim_verified_signature"
         },
         headers=buyer_headers
     )
@@ -183,12 +183,13 @@ async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, 
     )
     assert loc_res.status_code == 200
 
-    transit_res = await async_client.post(
-        f"{settings.API_V1_STR}/driver/update-trip",
-        json={"tripId": trip_id, "status": "in_transit"},
-        headers=driver1_headers
-    )
-    assert transit_res.status_code == 200
+    for status in ("arrived_at_store", "loaded", "in_transit"):
+        transit_res = await async_client.post(
+            f"{settings.API_V1_STR}/driver/update-trip",
+            json={"tripId": trip_id, "status": status},
+            headers=driver1_headers,
+        )
+        assert transit_res.status_code == 200, transit_res.text
 
     arrive_res = await async_client.post(
         f"{settings.API_V1_STR}/driver/update-trip",
@@ -197,6 +198,8 @@ async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, 
     )
     assert arrive_res.status_code == 200
 
+    from app.services.notification_service import notification_service
+    monkeypatch.setattr(notification_service, 'twilio_client', None)
     otp_req_res = await async_client.post(
         f"{settings.API_V1_STR}/driver/request-delivery-otp",
         json={"tripId": trip_id},
@@ -205,13 +208,17 @@ async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, 
     assert otp_req_res.status_code == 200
     otp_data = otp_req_res.json()["data"]
     assert "devOtp" not in otp_data
-    assert otp_data["otpSent"] is True
+    assert otp_data["otpAvailable"] is True
+    assert otp_data["otpSent"] is False
 
     trip_order_id = order_id
+    from app.core.database import AsyncSessionLocal
     from app.services.otp_service import otp_service
-    stored_otp_data = await otp_service.get_stored_otp(f"delivery_{trip_order_id}")
+    async with AsyncSessionLocal() as otp_db:
+        stored_otp_data = await otp_service.get_stored_otp(otp_db, f"delivery_{trip_order_id}")
     assert stored_otp_data is not None
     real_secret_otp = stored_otp_data["otp"]
+    assert real_secret_otp not in caplog.text
 
     invalid_otp_res = await async_client.post(
         f"{settings.API_V1_STR}/driver/verify-delivery-otp",
@@ -228,7 +235,8 @@ async def test_full_marketplace_lifecycle_end_to_end(async_client: AsyncClient, 
     assert verify_otp_res.status_code == 200
     assert verify_otp_res.json()["data"]["verified"] is True
 
-    consumed_otp = await otp_service.get_stored_otp(f"delivery_{trip_order_id}")
+    async with AsyncSessionLocal() as otp_db:
+        consumed_otp = await otp_service.get_stored_otp(otp_db, f"delivery_{trip_order_id}")
     assert consumed_otp is None
 
     admin_res = await async_client.get(f"{settings.API_V1_STR}/admin/overview", headers=admin_headers)
@@ -304,12 +312,13 @@ async def test_marketplace_failure_paths_and_invariants(async_client: AsyncClien
     target_prod_id = target_product["id"]
     target_merchant_id = target_product["merchantId"]
     initial_stock = target_product["stockQty"]
+    quantity = target_product["moq"]
 
     rejectable_order_res = await async_client.post(
         f"{settings.API_V1_STR}/buyer/orders",
         json={
             "merchantId": target_merchant_id,
-            "items": [{"productId": target_prod_id, "quantity": 2}],
+            "items": [{"productId": target_prod_id, "quantity": quantity}],
             "deliveryAddress": "Site Reject Test",
             "pincode": "682030",
             "siteConstraints": {"roadWidth": "12ft+", "craneNeeded": False, "unloadingTimeSlot": "Morning"},
@@ -322,7 +331,7 @@ async def test_marketplace_failure_paths_and_invariants(async_client: AsyncClien
 
     cat_res_after_order = await async_client.get(f"{settings.API_V1_STR}/buyer/catalog?category=cement")
     decremented_stock = [p for p in cat_res_after_order.json()["data"]["products"] if p["id"] == target_prod_id][0]["stockQty"]
-    assert decremented_stock == initial_stock - 2
+    assert decremented_stock == initial_stock - quantity
 
     reject_res = await async_client.post(
         f"{settings.API_V1_STR}/vendor/orders/{rejectable_order_id}/reject",

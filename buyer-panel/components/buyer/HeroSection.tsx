@@ -22,13 +22,13 @@ export const HeroSection: React.FC = () => {
           <div className="order-2 lg:order-1 lg:col-span-7 flex flex-col justify-center space-y-4 sm:space-y-6">
             <div className="text-center sm:text-left">
               <p className="font-heading text-xs sm:text-sm font-medium uppercase tracking-wider text-[#FF6500] mb-1.5 sm:mb-2">
-                Wholesale Material Hub
+                Building Materials for Your Project
               </p>
               <h1 className="text-2xl sm:text-4xl lg:text-5xl xl:text-6xl font-medium text-slate-900 tracking-tight leading-[1.2] mb-2.5 sm:mb-4">
-                Direct Factory &amp; Wholesale <span className="text-[#FF6500]">Construction Materials</span>
+                Wholesale <span className="text-[#FF6500]">Construction Materials</span> for Your Site
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-normal max-w-2xl mx-auto sm:mx-0">
-                Order Cement, TMT Steel Rods, Aggregates, PVC Pipes &amp; Electricals directly from verified local merchant depots with real-time stock availability, transparent wholesale spot pricing, GST tax invoice, and same-day site transit within a 20 KM radius.
+                Shop cement, TMT steel, aggregates, PVC pipes and electrical supplies from local stores. Check prices and delivery options for your project.
               </p>
             </div>
 
@@ -39,8 +39,8 @@ export const HeroSection: React.FC = () => {
                     <FaTruckFast className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-xs font-medium text-slate-900 truncate">20 KM Radius</h4>
-                    <p className="text-xs text-slate-500 font-normal truncate">Same-Day Delivery</p>
+                    <h4 className="text-xs font-medium text-slate-900 truncate">Site Delivery</h4>
+                    <p className="text-xs text-slate-500 font-normal truncate">Check availability at checkout</p>
                   </div>
                 </div>
 
@@ -49,8 +49,8 @@ export const HeroSection: React.FC = () => {
                     <FaShieldHalved className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-xs font-medium text-slate-900 truncate">GST Invoice</h4>
-                    <p className="text-xs text-slate-500 font-normal truncate">100% Tax Credit</p>
+                    <h4 className="text-xs font-medium text-slate-900 truncate">Order Receipt</h4>
+                    <p className="text-xs text-slate-500 font-normal truncate">Available in order history</p>
                   </div>
                 </div>
 
@@ -60,7 +60,7 @@ export const HeroSection: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <h4 className="text-xs font-medium text-slate-900 truncate">Local Stockists</h4>
-                    <p className="text-xs text-slate-500 font-normal truncate">Verified Yards</p>
+                    <p className="text-xs text-slate-500 font-normal truncate">Explore nearby stores</p>
                   </div>
                 </div>
               </div>
@@ -77,7 +77,7 @@ export const HeroSection: React.FC = () => {
                   onClick={() => setIsLocationModalOpen(true)}
                   className="w-full text-center px-4 py-3 sm:py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-center"
                 >
-                  <span>Add Customized Order</span>
+                  <span>Choose Delivery Location</span>
                 </button>
               </div>
             </div>

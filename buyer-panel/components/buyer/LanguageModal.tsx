@@ -65,7 +65,7 @@ export const LanguageModal: React.FC<LanguageModalProps> = ({
       iconBg="bg-orange-500/15 border border-orange-500/25"
       iconColor="text-[#FF6500]"
       title="Select Preferred Language"
-      subtitle="Regional language for pricing, support, and tax invoices"
+      subtitle="Regional language for pricing, support, and order details"
       maxWidth="md"
       footer={footerContent}
     >

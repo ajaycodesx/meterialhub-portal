@@ -1,5 +1,38 @@
+from datetime import datetime
 from typing import List, Dict, Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from app.schemas.buyer import MAX_LINE_QUANTITY
+
+
+class AdminReturnReceiptRequest(BaseModel):
+    orderItemId: str = Field(min_length=1, max_length=50)
+    quantity: int = Field(strict=True, ge=1, le=MAX_LINE_QUANTITY)
+    disposition: Literal['restocked', 'damaged']
+    note: str = Field(min_length=3, max_length=500)
+    confirmReceived: Literal[True]
+
+    @field_validator('note')
+    @classmethod
+    def clean_note(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError('Please describe the received material')
+        return value
+
+
+class AdminDamagedStockActionRequest(BaseModel):
+    quantity: int = Field(strict=True, ge=1, le=MAX_LINE_QUANTITY)
+    action: Literal['restocked', 'disposed']
+    note: str = Field(min_length=3, max_length=500)
+    confirmAction: Literal[True]
+
+    @field_validator('note')
+    @classmethod
+    def clean_note(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError('Please describe the action taken')
+        return value
 
 
 class AdminOverviewCompositeResponse(BaseModel):
@@ -14,6 +47,7 @@ class AdminOverviewCompositeResponse(BaseModel):
     lowStockCount: int
     pendingBoqQuotes: int
     todaysTonnageDispatched: float
+    categoryBreakdown: List[Dict[str, Any]] = []
     recentOrders: List[Dict[str, Any]]
     merchantRoster: List[Dict[str, Any]]
     liveCommodityRates: List[Dict[str, Any]]
@@ -67,15 +101,15 @@ class AdminProductCreateRequest(BaseModel):
     title: str
     category: str
     brand: str
-    price: float
+    price: float = Field(ge=0.01, le=1_000_000_000, allow_inf_nan=False)
     unit: str
-    moq: Optional[int] = 1
+    moq: int = Field(1, strict=True, ge=1, le=MAX_LINE_QUANTITY)
     weight_spec: Optional[str] = "Standard"
     image: str
     grade: Optional[str] = None
     gauge: Optional[str] = None
-    weight_kg: Optional[float] = 50.0
-    stock_qty: Optional[int] = 500
+    weight_kg: float = Field(50.0, gt=0, allow_inf_nan=False)
+    stock_qty: int = Field(500, strict=True, ge=0, le=2_147_483_647)
     merchant_id: Optional[str] = None
 
 
@@ -83,15 +117,15 @@ class AdminProductUpdateRequest(BaseModel):
     title: Optional[str] = None
     category: Optional[str] = None
     brand: Optional[str] = None
-    price: Optional[float] = None
+    price: Optional[float] = Field(None, ge=0.01, le=1_000_000_000, allow_inf_nan=False)
     unit: Optional[str] = None
-    moq: Optional[int] = None
+    moq: Optional[int] = Field(None, strict=True, ge=1, le=MAX_LINE_QUANTITY)
     weight_spec: Optional[str] = None
     image: Optional[str] = None
     grade: Optional[str] = None
     gauge: Optional[str] = None
-    weight_kg: Optional[float] = None
-    stock_qty: Optional[int] = None
+    weight_kg: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    stock_qty: Optional[int] = Field(None, strict=True, ge=0, le=2_147_483_647)
     merchant_id: Optional[str] = None
 
 
@@ -130,35 +164,32 @@ class AdminTripStatusUpdateRequest(BaseModel):
 
 class AdminRefundProcessRequest(BaseModel):
     orderId: str
-    amount: Optional[float] = None
+    amount: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
     reason: str
 
 
 class AdminBoqQuoteUpdateRequest(BaseModel):
-    status: str
-    estimated_total: Optional[float] = None
+    status: Literal["under_review", "quoted", "rejected"]
+    estimated_total: Optional[float] = Field(None, ge=0, le=1_000_000_000_000, allow_inf_nan=False)
 
 
 class AdminDealSaveRequest(BaseModel):
     id: Optional[str] = None
-    material: str
-    brand: str
-    image: str
-    original_rate: float
-    deal_rate: float
-    unit: str
-    discount_pct: Optional[int] = 10
-    min_order: Optional[str] = "100 Bags Min."
-    badge: Optional[str] = "Flash Deal"
-    badge_color: Optional[str] = "bg-[#FF6500]"
-    expires_in_seconds: Optional[int] = 18000
-    # Set to 'approved' to publish a vendor-proposed deal, or 'rejected' to withdraw it.
+    productId: Optional[str] = Field(None, min_length=1, max_length=50)
+    dealRate: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    minQuantity: Optional[int] = Field(None, ge=1, le=MAX_LINE_QUANTITY)
+    expiresAt: Optional[datetime] = None
     status: Optional[Literal["pending", "approved", "rejected"]] = None
 
 
 class AdminDisputeUpdateRequest(BaseModel):
-    status: str
-    resolutionNotes: str
+    status: Literal["under_investigation", "resolved", "resolved_refund", "resolved_merchant_credit", "dismissed"]
+    resolutionNotes: str = Field(max_length=2000)
+
+
+class AdminDisputeRefundRequest(BaseModel):
+    amountPaise: int = Field(strict=True, gt=0, le=100_000_000_000_000)
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class AdminNotificationTemplateUpdateRequest(BaseModel):
@@ -169,8 +200,15 @@ class AdminNotificationTemplateUpdateRequest(BaseModel):
 
 
 class AdminSettingsUpdateRequest(BaseModel):
-    platformCommissionPercent: Optional[float] = None
+    platformCommissionPercent: Optional[float] = Field(None, ge=0, le=100, allow_inf_nan=False)
     defaultGstPercent: Optional[float] = None
     serviceRadiusKm: Optional[float] = None
     autoDispatchEnabled: Optional[bool] = None
     maintenanceMode: Optional[bool] = None
+
+    @field_validator('defaultGstPercent')
+    @classmethod
+    def tax_rate_is_not_configurable(cls, value):
+        if value is not None and value != 18:
+            raise ValueError('Checkout currently uses a fixed 18% estimate; configurable tax rates are not available yet')
+        return value

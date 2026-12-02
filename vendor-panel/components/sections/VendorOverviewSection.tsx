@@ -55,16 +55,17 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
   const readyCount = stats.ordersReadyForPickup ?? recentOrders.filter((o: any) => o.status === 'ready_for_pickup').length ?? 0;
   const completedCount = stats.completedOrdersCount ?? recentOrders.filter((o: any) => o.status === 'delivered').length ?? 12;
   const lowStockCount = stats.lowStockCount ?? products.filter((p: any) => (p.stockQty ?? 0) < 100).length ?? 4;
-  const grossSalesToday = stats.grossSales ?? 28450;
+  const grossSalesToday = resolvedData.todayRevenue ?? 0;
+  const isOnline = resolvedData.isOnline;
 
   return (
     <div className="space-y-6 pb-12">
       <div className="pt-1 space-y-0.5">
         <span className="text-[11px] font-medium text-slate-400 uppercase tracking-widest block">
-          DEPOT FEED
+          STORE OVERVIEW
         </span>
         <h1 className="text-2xl sm:text-3xl font-medium text-slate-900 tracking-tight">
-          Good morning, {storeName.split(' ')[0]}
+          Welcome, {storeName.split(' ')[0]}
         </h1>
       </div>
 
@@ -141,16 +142,16 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
       <div className="bg-[#0F172A] rounded-2xl lg:rounded-3xl p-5 lg:p-6 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-xs bg-emerald-500 inline-block" />
+            <span className={`w-2 h-2 rounded-xs inline-block ${isOnline === true ? 'bg-emerald-500' : 'bg-slate-400'}`} />
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-300">
-              ONLINE
+              {isOnline === true ? 'ONLINE' : isOnline === false ? 'OFFLINE' : 'STATUS UNAVAILABLE'}
             </span>
           </div>
           <h3 className="text-base sm:text-lg font-medium text-white">
-            Depot is online and ready for order fulfillment.
+            {isOnline === true ? 'Your store is open for orders.' : isOnline === false ? 'Your store is currently offline.' : 'Store status is unavailable.'}
           </h3>
           <p className="text-xs text-slate-300 max-w-xl">
-            Commercial contractors and dispatch drivers can route deliveries directly to your loading bays.
+            Manage incoming orders, prepare materials and check your stock here.
           </p>
         </div>
         <div className="w-12 h-12 rounded-2xl bg-[#FF6500] text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -271,10 +272,7 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
           <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest block">
-                DEPOT TELEMETRY
-              </span>
-              <span className="text-[11px] font-medium text-emerald-600">
-                GPS Connected
+                STORE PICKUPS
               </span>
             </div>
 
@@ -283,7 +281,6 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
                 <span className="font-medium text-slate-300 truncate max-w-[140px]">
                   {storeName}
                 </span>
-                <span className="text-slate-400">Loading Bay A</span>
               </div>
 
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -293,8 +290,7 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span>Heavy Commercial Route</span>
-                <span>Active Bay</span>
+                <span>View orders ready for pickup</span>
               </div>
             </div>
 
@@ -302,7 +298,7 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
               onClick={() => onNavigateTab('handover')}
               className="w-full py-2.5 px-3 bg-[#FFF7F2] hover:bg-orange-100/70 text-[#FF6500] font-medium rounded-xl flex items-center justify-center gap-2 text-xs transition-colors cursor-pointer"
             >
-              <span>Launch Depot Dispatch Guidance</span>
+              <span>View Ready Orders</span>
             </button>
           </div>
 
@@ -315,14 +311,14 @@ export const VendorOverviewSection: React.FC<VendorOverviewSectionProps> = ({
               ₹{grossSalesToday.toLocaleString('en-IN')}
             </div>
             <p className="text-xs text-slate-500 font-medium">
-              {completedCount} orders completed · Next settlement Tuesday
+              {completedCount} orders completed
             </p>
           </div>
 
           <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100 space-y-3">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-600">
               <FaTriangleExclamation className="h-4 w-4" />
-              <span className="uppercase tracking-wider">DEPOT OFFLOADING PROTOCOLS</span>
+              <span className="uppercase tracking-wider">LOADING SAFETY</span>
             </div>
             <ul className="text-xs text-slate-600 space-y-2">
               <li className="flex items-start gap-2">

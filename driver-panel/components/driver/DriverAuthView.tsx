@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import {
   FaArrowRight,
   FaShieldHalved,
@@ -15,6 +16,8 @@ import {
   FaFileContract
 } from 'react-icons/fa6';
 import { authApi, apiClient } from '../../lib/api';
+import { Select } from '../ui/Select';
+import { DateTimePicker } from '../ui/DateTimePicker';
 
 interface DriverAuthViewProps {
   onAuthenticated: (token: string, user?: any) => void;
@@ -42,12 +45,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
   const [license, setLicense] = useState('');
   const [licenseExpiry, setLicenseExpiry] = useState('');
 
-  const [proofs, setProofs] = useState<{
-    licenseDoc?: string;
-    vehicleRc?: string;
-    insuranceDoc?: string;
-  }>({});
-  const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
+  const [proofs, setProofs] = useState<Record<string, File>>({});
 
   const stepTitles = [
     { number: 1, title: 'Personal', subtitle: 'Driver profile', icon: FaUser },
@@ -56,17 +54,13 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
     { number: 4, title: 'Proofs & Access', subtitle: 'RC & credentials', icon: FaShieldHalved }
   ];
 
-  async function handleFileUpload(field: 'licenseDoc' | 'vehicleRc' | 'insuranceDoc', file: File) {
-    setUploadingDoc(field);
-    setError(null);
-    try {
-      const res = await authApi.uploadProof(file);
-      setProofs((prev) => ({ ...prev, [field]: res.url }));
-    } catch (err: any) {
-      setError(err.message || 'Failed to upload document proof.');
-    } finally {
-      setUploadingDoc(null);
+  function selectProof(field: 'licenseDoc' | 'vehicleRc' | 'insuranceDoc', file: File) {
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setError('Choose a document between 1 byte and 10 MB.');
+      return;
     }
+    setError(null);
+    setProofs((prev) => ({ ...prev, [field]: file }));
   }
 
   function validateStep(step: number): boolean {
@@ -168,7 +162,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
 
   async function handleFinishOnboarding(e: React.FormEvent) {
     e.preventDefault();
-    if (!validateStep(4)) return;
+    if (loading || !validateStep(4)) return;
 
     try {
       setLoading(true);
@@ -183,9 +177,11 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
         driver_license: license.trim().toUpperCase(),
         license_expiry: licenseExpiry || undefined,
         city: city.trim(),
-        proof_documents: proofs
-      });
+      }, proofs);
 
+      setProofs({});
+      setRegPassword('');
+      setConfirmPassword('');
       setAuthMode('submitted');
     } catch (err: any) {
       setError(err.message || 'Driver onboarding failed. Please verify your details.');
@@ -221,10 +217,10 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
               <FaClock className="h-8 w-8" />
             </div>
             <div className="space-y-2">
-              <span className="text-[11px] font-semibold text-[#FF6500] uppercase tracking-widest block">
+              <span className="text-[11px] font-medium text-[#FF6500] uppercase tracking-widest block">
                 APPLICATION SUBMITTED
               </span>
-              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+              <h2 className="text-2xl font-medium text-slate-900 tracking-tight">
                 Pending Fleet Verification
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed max-w-md mx-auto">
@@ -235,23 +231,23 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
             <div className="border-2 border-dashed border-slate-200 rounded-2xl p-4 text-left space-y-2 text-xs bg-slate-50/60">
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Driver Name:</span>
-                <span className="text-slate-900 font-semibold">{fullName}</span>
+                <span className="text-slate-900 font-medium">{fullName}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Commercial Vehicle:</span>
-                <span className="text-slate-900 font-semibold">{vehicleType}</span>
+                <span className="text-slate-900 font-medium">{vehicleType}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Plate Number:</span>
-                <span className="text-slate-900 font-semibold font-mono">{regNumber.toUpperCase()}</span>
+                <span className="text-slate-900 font-medium font-mono">{regNumber.toUpperCase()}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Notification Email:</span>
-                <span className="text-slate-900 font-semibold">{regEmail}</span>
+                <span className="text-slate-900 font-medium">{regEmail}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Status:</span>
-                <span className="text-amber-600 font-semibold">Under Inspection</span>
+                <span className="text-amber-600 font-medium">Under Inspection</span>
               </div>
             </div>
 
@@ -277,12 +273,12 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
               <button
                 type="button"
                 onClick={() => setAuthMode('login')}
-                className="text-xs font-semibold text-[#FF6500] hover:text-[#e05a00] flex items-center gap-1.5 transition-colors cursor-pointer mb-2"
+                className="text-xs font-medium text-[#FF6500] hover:text-[#e05a00] flex items-center gap-1.5 transition-colors cursor-pointer mb-2"
               >
                 <FaArrowLeft className="h-3 w-3" />
                 <span>Return to Sign In</span>
               </button>
-              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+              <h2 className="text-2xl font-medium text-slate-900 tracking-tight">
                 Commercial Driver Registration
               </h2>
               <p className="text-xs text-slate-500 font-medium">
@@ -311,7 +307,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                       className="flex flex-col items-center text-center group cursor-pointer disabled:cursor-not-allowed focus:outline-none"
                     >
                       <div
-                        className={`w-9 h-9 rounded-xl text-xs font-semibold flex items-center justify-center transition-all ${
+                        className={`w-9 h-9 rounded-xl text-xs font-medium flex items-center justify-center transition-all ${
                           isActive
                             ? 'bg-[#FF6500] text-white shadow-md shadow-orange-500/25 ring-4 ring-orange-100'
                             : isCompleted
@@ -322,7 +318,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                         {isCompleted ? <FaCheck className="h-3 w-3" /> : step.number}
                       </div>
                       <span
-                        className={`mt-2 text-[11px] font-semibold transition-colors truncate max-w-full px-1 ${
+                        className={`mt-2 text-[11px] font-medium transition-colors truncate max-w-full px-1 ${
                           isActive
                             ? 'text-[#FF6500]'
                             : isCompleted
@@ -343,21 +339,21 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
 
             <div className="p-3.5 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 flex items-center justify-between">
               <div className="space-y-0.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400 block">
                   Current Section
                 </span>
-                <span className="text-xs font-semibold text-slate-800">
+                <span className="text-xs font-medium text-slate-800">
                   {stepTitles[currentStep - 1].title} &bull; {stepTitles[currentStep - 1].subtitle}
                 </span>
               </div>
-              <span className="text-xs font-semibold text-[#FF6500] px-2.5 py-1 rounded-lg bg-orange-50 border border-dashed border-orange-200">
+              <span className="text-xs font-medium text-[#FF6500] px-2.5 py-1 rounded-lg bg-orange-50 border border-dashed border-orange-200">
                 Stage {currentStep} of 4
               </span>
             </div>
 
             {error && (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-dashed border-rose-200 text-rose-700 text-xs font-medium leading-relaxed">
-                <span className="font-semibold block mb-0.5">Registration Notice</span>
+                <span className="font-medium block mb-0.5">Registration Notice</span>
                 <span>{error}</span>
               </div>
             )}
@@ -424,22 +420,22 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
               {currentStep === 2 && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1 sm:col-span-2">
-                      <label className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
-                        Commercial Vehicle Class *
-                      </label>
-                      <select
+                    <div className="sm:col-span-2">
+                      <Select
+                        label="Commercial Vehicle Class *"
+                        labelClassName="text-[11px] font-medium text-slate-500 uppercase tracking-wider block mb-1"
+                        options={[
+                          { label: 'Mini Commercial Truck (3 Ton)', value: 'Mini Commercial Truck (3 Ton)' },
+                          { label: '3-Wheeler Cargo Loader (1.5 Ton)', value: '3-Wheeler Cargo Loader (1.5 Ton)' },
+                          { label: 'Medium Rigid Truck (7.5 Ton)', value: 'Medium Rigid Truck (7.5 Ton)' },
+                          { label: 'Flatbed Heavy Hauler (10 Ton)', value: 'Flatbed Heavy Hauler (10 Ton)' },
+                          { label: 'Multi-Axle Heavy Carrier (16 Ton)', value: 'Multi-Axle Heavy Carrier (16 Ton)' },
+                          { label: 'Tipper / Dumper Aggregate Hauler', value: 'Tipper / Dumper Aggregate Hauler' }
+                        ]}
                         value={vehicleType}
-                        onChange={(e) => setVehicleType(e.target.value)}
-                        className="w-full py-2.5 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#FF6500] bg-white"
-                      >
-                        <option value="Mini Commercial Truck (3 Ton)">Mini Commercial Truck (3 Ton)</option>
-                        <option value="3-Wheeler Cargo Loader (1.5 Ton)">3-Wheeler Cargo Loader (1.5 Ton)</option>
-                        <option value="Medium Rigid Truck (7.5 Ton)">Medium Rigid Truck (7.5 Ton)</option>
-                        <option value="Flatbed Heavy Hauler (10 Ton)">Flatbed Heavy Hauler (10 Ton)</option>
-                        <option value="Multi-Axle Heavy Carrier (16 Ton)">Multi-Axle Heavy Carrier (16 Ton)</option>
-                        <option value="Tipper / Dumper Aggregate Hauler">Tipper / Dumper Aggregate Hauler</option>
-                      </select>
+                        onChange={(val) => setVehicleType(String(val))}
+                        size="md"
+                      />
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
@@ -490,15 +486,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
-                        License Expiry Date
-                      </label>
-                      <input
-                        type="date"
-                        value={licenseExpiry}
-                        onChange={(e) => setLicenseExpiry(e.target.value)}
-                        className="w-full py-2.5 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#FF6500]"
-                      />
+                      <DateTimePicker label="License Expiry Date" value={licenseExpiry} onChange={setLicenseExpiry} />
                     </div>
                   </div>
                 </div>
@@ -515,29 +503,27 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold text-slate-800">License Copy *</span>
+                        <span className="text-xs font-medium text-slate-800">License Copy *</span>
                         {proofs.licenseDoc ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <FaCheck className="h-3 w-3" /> Attached
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400 uppercase tracking-wider">Required</span>
                         )}
                       </div>
-                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
-                        {uploadingDoc === 'licenseDoc' ? (
-                          <FaSpinner className="h-3.5 w-3.5 animate-spin text-[#FF6500]" />
-                        ) : (
-                          <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                        )}
-                        <span>{proofs.licenseDoc ? 'Replace File' : 'Upload License'}</span>
+                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
+                        <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
+                        <span>{proofs.licenseDoc ? 'Replace File' : 'Choose License'}</span>
                         <input
                           type="file"
+                          disabled={loading}
                           accept=".pdf,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) handleFileUpload('licenseDoc', file);
+                            if (file) selectProof('licenseDoc', file);
+                            e.currentTarget.value = '';
                           }}
                         />
                       </label>
@@ -551,29 +537,27 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold text-slate-800">Vehicle RC</span>
+                        <span className="text-xs font-medium text-slate-800">Vehicle RC</span>
                         {proofs.vehicleRc ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <FaCheck className="h-3 w-3" /> Attached
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400 uppercase tracking-wider">RC document</span>
                         )}
                       </div>
-                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
-                        {uploadingDoc === 'vehicleRc' ? (
-                          <FaSpinner className="h-3.5 w-3.5 animate-spin text-[#FF6500]" />
-                        ) : (
-                          <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                        )}
-                        <span>{proofs.vehicleRc ? 'Replace File' : 'Upload RC'}</span>
+                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
+                        <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
+                        <span>{proofs.vehicleRc ? 'Replace File' : 'Choose RC'}</span>
                         <input
                           type="file"
+                          disabled={loading}
                           accept=".pdf,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) handleFileUpload('vehicleRc', file);
+                            if (file) selectProof('vehicleRc', file);
+                            e.currentTarget.value = '';
                           }}
                         />
                       </label>
@@ -587,29 +571,27 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold text-slate-800">Insurance</span>
+                        <span className="text-xs font-medium text-slate-800">Insurance</span>
                         {proofs.insuranceDoc ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <FaCheck className="h-3 w-3" /> Attached
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400 uppercase tracking-wider">Policy file</span>
                         )}
                       </div>
-                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
-                        {uploadingDoc === 'insuranceDoc' ? (
-                          <FaSpinner className="h-3.5 w-3.5 animate-spin text-[#FF6500]" />
-                        ) : (
-                          <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                        )}
-                        <span>{proofs.insuranceDoc ? 'Replace File' : 'Upload Policy'}</span>
+                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
+                        <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
+                        <span>{proofs.insuranceDoc ? 'Replace File' : 'Choose Policy'}</span>
                         <input
                           type="file"
+                          disabled={loading}
                           accept=".pdf,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) handleFileUpload('insuranceDoc', file);
+                            if (file) selectProof('insuranceDoc', file);
+                            e.currentTarget.value = '';
                           }}
                         />
                       </label>
@@ -650,18 +632,18 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                   <div className="border-2 border-dashed border-slate-200 rounded-2xl p-4 bg-slate-50/70 space-y-2.5">
                     <div className="flex items-center gap-2">
                       <FaFileContract className="h-3.5 w-3.5 text-[#FF6500]" />
-                      <span className="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">
+                      <span className="font-medium text-slate-800 text-[11px] uppercase tracking-wider">
                         Dossier Summary Preview
                       </span>
                     </div>
                     <div className="border-t border-dashed border-slate-200 pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
-                      <div><span className="font-medium text-slate-400">Driver Name:</span> <span className="font-semibold text-slate-800">{fullName}</span></div>
-                      <div><span className="font-medium text-slate-400">Contact:</span> <span className="font-semibold text-slate-800">{regPhone}</span></div>
-                      <div><span className="font-medium text-slate-400">Email:</span> <span className="font-semibold text-slate-800">{regEmail}</span></div>
-                      <div><span className="font-medium text-slate-400">Vehicle Class:</span> <span className="font-semibold text-slate-800">{vehicleType}</span></div>
-                      <div><span className="font-medium text-slate-400">Plate Number:</span> <span className="font-mono font-semibold text-slate-800">{regNumber.toUpperCase()}</span></div>
-                      <div><span className="font-medium text-slate-400">Payload Capacity:</span> <span className="font-semibold text-slate-800">{payloadCapacity} Tons</span></div>
-                      <div className="sm:col-span-2"><span className="font-medium text-slate-400">Commercial License:</span> <span className="font-mono font-semibold text-slate-800">{license.toUpperCase()}</span></div>
+                      <div><span className="font-medium text-slate-400">Driver Name:</span> <span className="font-medium text-slate-800">{fullName}</span></div>
+                      <div><span className="font-medium text-slate-400">Contact:</span> <span className="font-medium text-slate-800">{regPhone}</span></div>
+                      <div><span className="font-medium text-slate-400">Email:</span> <span className="font-medium text-slate-800">{regEmail}</span></div>
+                      <div><span className="font-medium text-slate-400">Vehicle Class:</span> <span className="font-medium text-slate-800">{vehicleType}</span></div>
+                      <div><span className="font-medium text-slate-400">Plate Number:</span> <span className="font-mono font-medium text-slate-800">{regNumber.toUpperCase()}</span></div>
+                      <div><span className="font-medium text-slate-400">Payload Capacity:</span> <span className="font-medium text-slate-800">{payloadCapacity} Tons</span></div>
+                      <div className="sm:col-span-2"><span className="font-medium text-slate-400">Commercial License:</span> <span className="font-mono font-medium text-slate-800">{license.toUpperCase()}</span></div>
                     </div>
                   </div>
                 </div>
@@ -672,7 +654,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                   <button
                     type="button"
                     onClick={handlePrevStep}
-                    className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer"
+                    className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer"
                   >
                     <FaArrowLeft className="h-3 w-3" />
                     <span>Previous Step</span>
@@ -681,7 +663,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                   <button
                     type="button"
                     onClick={() => setAuthMode('login')}
-                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                    className="text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -691,7 +673,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                   <button
                     type="button"
                     onClick={handleNextStep}
-                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm"
+                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm"
                   >
                     <span>Continue to Step {currentStep + 1}</span>
                     <FaArrowRight className="h-3 w-3" />
@@ -700,7 +682,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm disabled:opacity-60"
+                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm disabled:opacity-60"
                   >
                     {loading ? (
                       <>
@@ -721,10 +703,10 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
         ) : (
           <>
             <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold text-[#FF6500] uppercase tracking-widest block">
+              <span className="text-[11px] font-medium text-[#FF6500] uppercase tracking-widest block">
                 CARRIER LOGISTICS
               </span>
-              <h1 className="text-3xl sm:text-4xl font-semibold text-white tracking-tight leading-tight">
+              <h1 className="text-3xl sm:text-4xl font-medium text-white tracking-tight leading-tight">
                 Reliable freight dispatch for building materials.
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 font-medium leading-relaxed">
@@ -735,7 +717,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
             <form onSubmit={handleLogin} className="bg-white rounded-3xl p-6 sm:p-7 shadow-2xl space-y-4">
               {error && (
                 <div className="p-3.5 rounded-2xl bg-rose-50 border border-dashed border-rose-200 text-rose-700 text-xs font-medium leading-relaxed">
-                  <span className="font-semibold block mb-0.5">Authentication Notice</span>
+                  <span className="font-medium block mb-0.5">Authentication Notice</span>
                   <span>{error}</span>
                 </div>
               )}
@@ -768,10 +750,11 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                 />
               </div>
 
+              <Link href="/recover-password" className="block text-right text-xs font-medium text-[#FF6500] underline">Forgot password?</Link>
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3.5 px-4 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 shadow-sm text-sm transition-all cursor-pointer disabled:opacity-60"
+                className="w-full py-3.5 px-4 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-2xl flex items-center justify-center gap-2 shadow-sm text-sm transition-all cursor-pointer disabled:opacity-60"
               >
                 {loading ? (
                   <>
@@ -794,7 +777,7 @@ export function DriverAuthView({ onAuthenticated }: DriverAuthViewProps) {
                     setCurrentStep(1);
                     setAuthMode('onboard');
                   }}
-                  className="text-xs font-semibold text-[#FF6500] hover:text-[#e05a00] transition-colors cursor-pointer"
+                  className="text-xs font-medium text-[#FF6500] hover:text-[#e05a00] transition-colors cursor-pointer"
                 >
                   New commercial driver or fleet owner? Register here &rarr;
                 </button>

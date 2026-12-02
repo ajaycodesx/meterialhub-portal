@@ -4,45 +4,38 @@ import { useRouter } from 'next/navigation';
 import { useAppContext } from '../../context/AppContext';
 import { CheckoutPage } from '../../components/buyer/CheckoutPage';
 import { NoStoreSelected } from '../../components/buyer/NoStoreSelected';
+import { RequireBuyer } from '../../components/buyer/RequireBuyer';
 
 export default function CheckoutPageRoute() {
   const router = useRouter();
   const {
-    selectedMerchant,
+    cartMerchant,
     currentCart,
-    selectedVehicle,
     location,
     setPlacedOrderId,
+    clearCart,
   } = useAppContext();
 
-  const merchant = selectedMerchant;
-
-  const vehicle = selectedVehicle || {
-    id: 'pickup_truck',
-    name: 'Mahindra Bolero Pickup',
-    subtitle: 'Medium Payload Delivery',
-    capacityTons: 3.5,
-    freightFee: 1250,
-    etaMinutes: 60,
-    image: '/images/pickup_truck.jpg',
-    description: 'Ideal for medium loads up to 3.5 Tons.',
-  };
+  const merchant = cartMerchant;
 
   if (!merchant) return <NoStoreSelected message="Choose a store before checking out." />;
 
   const handleOrderSuccess = (orderId: string) => {
+    try { sessionStorage.removeItem('materialhub_checkout_attempt'); } catch { /* Storage may be unavailable. */ }
     setPlacedOrderId(orderId);
-    router.push('/order-success');
+    clearCart();
+    router.push(`/order-success?orderId=${encodeURIComponent(orderId)}`);
   };
 
   return (
+    <RequireBuyer description="Sign in or create an account to continue checkout. Your cart will be ready when you return.">
     <CheckoutPage
       merchant={merchant}
       cartItems={currentCart}
-      vehicle={vehicle}
       location={location}
       onBackToCart={() => router.push('/cart')}
       onPlaceOrderSuccess={handleOrderSuccess}
     />
+    </RequireBuyer>
   );
 }

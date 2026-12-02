@@ -1,0 +1,17 @@
+http.host: "0.0.0.0"
+http.port: 9600
+
+xpack.monitoring.enabled: false
+
+pipeline.workers: 2
+pipeline.batch.size: 125
+pipeline.batch.delay: 50
+
+queue.type: persisted
+queue.max_bytes: 1gb
+
+log.level: warn
+log.format: json
+
+path.logs: /usr/share/logstash/logs
+path.data: /usr/share/logstash/data

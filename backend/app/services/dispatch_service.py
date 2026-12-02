@@ -21,11 +21,13 @@ from app.models.delivery import DeliveryTrip, TripStatus
 from app.models.merchant import HardwareMerchant
 from app.models.dispatch import DispatchOffer
 from app.models.order import Order, OrderStatus
+from app.models.payment import PaymentRefund
 from app.models.user import User, UserRole
+from app.services import platform_settings
 
 logger = logging.getLogger(__name__)
 
-DISPATCH_RADIUS_KM = 15.0
+# The radius itself is an admin setting (platform_settings.serviceRadiusKm, default 15 km).
 OFFER_TIMEOUT_SECONDS = 120
 # A driver's location older than this is not trusted for matching.
 LOCATION_MAX_AGE = timedelta(minutes=10)
@@ -41,7 +43,7 @@ ACTIVE_TRIP_STATUSES = [
 ]
 
 # Orders that may be dispatched: paid or confirmed, not yet cancelled or delivered.
-DISPATCHABLE_ORDER_STATUSES = [OrderStatus.CONFIRMED, OrderStatus.PACKING, OrderStatus.OUT_FOR_DELIVERY]
+DISPATCHABLE_ORDER_STATUSES = [OrderStatus.CONFIRMED, OrderStatus.PACKING]
 
 
 class DispatchError(Exception):
@@ -139,6 +141,7 @@ async def find_candidates(db: AsyncSession, trip: DeliveryTrip) -> List[Tuple[Us
     busy = await _busy_driver_ids(db)
     excluded = await _previously_offered_driver_ids(db, trip.id)
     need = required_tons(trip)
+    radius_km = await platform_settings.get_service_radius_km(db)
 
     candidates: List[Tuple[User, float]] = []
     for driver in drivers:
@@ -151,7 +154,7 @@ async def find_candidates(db: AsyncSession, trip: DeliveryTrip) -> List[Tuple[Us
         if capacity is None or capacity < need:
             continue
         distance = haversine_km(trip.pickup_lat, trip.pickup_lng, driver.latitude, driver.longitude)
-        if distance <= DISPATCH_RADIUS_KM:
+        if distance <= radius_km:
             candidates.append((driver, distance))
 
     candidates.sort(key=lambda item: item[1])
@@ -195,6 +198,24 @@ async def _ensure_pickup_location(db: AsyncSession, trip: DeliveryTrip) -> None:
 async def dispatch_trip(db: AsyncSession, trip: DeliveryTrip) -> Optional[DispatchOffer]:
     """Offer the trip to the next eligible driver, unless it is already offered or taken."""
     if trip.status != TripStatus.UNASSIGNED or trip.driver_id is not None:
+        return None
+    order = await db.scalar(select(Order).where(Order.id == trip.order_id).with_for_update())
+    if not order or order.status not in DISPATCHABLE_ORDER_STATUSES:
+        return None
+    await db.refresh(trip)
+    if trip.status != TripStatus.UNASSIGNED or trip.driver_id is not None:
+        return None
+    pending_refund = await db.scalar(select(PaymentRefund.id).where(
+        PaymentRefund.order_id == order.id, PaymentRefund.status.in_(("submitting", "pending")),
+    ).limit(1))
+    if pending_refund:
+        return None
+
+    # An admin can pause automatic dispatch; trips then wait until it is switched back on.
+    if not await platform_settings.is_auto_dispatch_enabled(db):
+        if trip.dispatch_status != "paused":
+            trip.dispatch_status = "paused"
+            await db.commit()
         return None
 
     await _ensure_pickup_location(db, trip)
@@ -262,7 +283,7 @@ async def run_cycle(db: AsyncSession) -> Dict[str, int]:
             DeliveryTrip.driver_id.is_(None),
             Order.status.in_(DISPATCHABLE_ORDER_STATUSES),
         )
-        .limit(200)
+        .order_by(Order.id).limit(200)
     )
     offered = 0
     for trip in trips_res.scalars().all():
@@ -275,7 +296,8 @@ async def get_driver_offers(db: AsyncSession, driver_id: str) -> List[Dict[str, 
     res = await db.execute(
         select(DispatchOffer, DeliveryTrip)
         .join(DeliveryTrip, DeliveryTrip.id == DispatchOffer.trip_id)
-        .where(DispatchOffer.driver_id == driver_id, DispatchOffer.status == "offered")
+        .where(DispatchOffer.driver_id == driver_id, DispatchOffer.status == "offered",
+               DeliveryTrip.status == TripStatus.UNASSIGNED, DeliveryTrip.driver_id.is_(None))
     )
     now = _now()
     offers = []
@@ -311,7 +333,25 @@ async def accept_offer(db: AsyncSession, offer_id: str, driver_id: str) -> Dict[
         await db.commit()
         raise DispatchError(409, "This offer has expired")
 
-    driver = (await db.execute(select(User).where(User.id == driver_id))).scalars().first()
+    driver = await db.scalar(select(User).where(User.id == driver_id).with_for_update())
+    if not driver or not driver.is_active or not driver.is_verified or not driver.is_online:
+        raise DispatchError(409, "Go online with a verified driver account to accept this trip")
+    active_trip = await db.scalar(select(DeliveryTrip.id).where(
+        DeliveryTrip.driver_id == driver_id, DeliveryTrip.status.in_(ACTIVE_TRIP_STATUSES),
+    ).limit(1))
+    if active_trip:
+        raise DispatchError(409, "Finish your current delivery before accepting another trip")
+
+    order = await db.scalar(select(Order).join(DeliveryTrip, DeliveryTrip.order_id == Order.id).where(
+        DeliveryTrip.id == offer.trip_id,
+    ).with_for_update(of=Order))
+    if not order or order.status not in (OrderStatus.CONFIRMED, OrderStatus.PACKING):
+        raise DispatchError(409, "This order is no longer available for dispatch")
+    pending_refund = await db.scalar(select(PaymentRefund.id).where(
+        PaymentRefund.order_id == order.id, PaymentRefund.status.in_(("submitting", "pending")),
+    ).limit(1))
+    if pending_refund:
+        raise DispatchError(409, "This order is awaiting a refund decision")
 
     # Claim the trip atomically: only succeeds while it is still unassigned.
     claim = await db.execute(
@@ -320,10 +360,14 @@ async def accept_offer(db: AsyncSession, offer_id: str, driver_id: str) -> Dict[
             DeliveryTrip.id == offer.trip_id,
             DeliveryTrip.driver_id.is_(None),
             DeliveryTrip.status == TripStatus.UNASSIGNED,
+            DeliveryTrip.order_id.in_(select(Order.id).where(Order.status.in_((OrderStatus.CONFIRMED, OrderStatus.PACKING)))),
+            ~select(DeliveryTrip.id).where(
+                DeliveryTrip.driver_id == driver_id, DeliveryTrip.status.in_(ACTIVE_TRIP_STATUSES),
+            ).correlate(None).exists(),
         )
         .values(
             driver_id=driver_id,
-            status=TripStatus.ASSIGNED,
+            status=TripStatus.ACCEPTED,
             dispatch_status="assigned",
             vehicle_type=driver.vehicle_type or DeliveryTrip.vehicle_type,
             vehicle_reg_number=driver.vehicle_reg_number,
@@ -364,8 +408,11 @@ async def decline_offer(db: AsyncSession, offer_id: str, driver_id: str) -> Dict
     if offer.status != "offered":
         raise DispatchError(409, "This offer is no longer available")
 
-    offer.status = "declined"
-    offer.responded_at = _now()
+    result = await db.execute(update(DispatchOffer).where(
+        DispatchOffer.id == offer_id, DispatchOffer.status == "offered",
+    ).values(status="declined", responded_at=_now()))
+    if result.rowcount == 0:
+        raise DispatchError(409, "This offer is no longer available")
     trip = (await db.execute(select(DeliveryTrip).where(DeliveryTrip.id == offer.trip_id))).scalars().first()
     await db.commit()
 

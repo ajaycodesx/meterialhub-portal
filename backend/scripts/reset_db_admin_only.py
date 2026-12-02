@@ -1,3 +1,10 @@
+import os as _os
+
+# Never hardcode credentials. Set ADMIN_PASSWORD in your shell before running this script.
+ADMIN_PASSWORD = _os.environ.get("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise SystemExit("Set the ADMIN_PASSWORD environment variable before running this script.")
+
 import asyncio
 import os
 import sys
@@ -36,7 +43,7 @@ async def reset_database():
         await session.execute(delete(MaterialCategory))
         await session.execute(delete(User))
 
-        raw_password = "Gatsbyajayrenjith@9633"
+        raw_password = ADMIN_PASSWORD
         admin_password_hash = get_password_hash(raw_password)
 
         primary_admin = User(
@@ -63,8 +70,34 @@ async def reset_database():
             saved_addresses=[],
         )
 
+        hub_merchant = HardwareMerchant(
+            id="merchant_materialhub_direct",
+            name="MaterialHub Direct Central Depot",
+            owner_name="MaterialHub Direct Logistics",
+            phone="+919847012345",
+            email="orders@materialhub.in",
+            address="NH-66 Bypass, Central Wholesale Yard, Kochi",
+            pincode="682030",
+            latitude=9.9816,
+            longitude=76.2999,
+            verified=True,
+            rating=4.9,
+            reviews_count=248,
+            distance_km=2.5,
+            delivery_eta_minutes=45,
+            min_order_value=500,
+            main_category="All Hardware & Building Materials",
+            brands=["ACC Cement", "Tata Tiscon", "Dalmia Cement", "Supreme", "Asian Paints", "Finolex Cables", "Jindal Panther"],
+            is_online=True,
+            avatar_url="/images/logo_dark.png",
+            gstin="32AABCM1234A1Z5",
+            pan_number="AABCM1234A",
+            trade_license="TL-KOC-2026-9812"
+        )
+
         session.add(primary_admin)
         session.add(personal_admin)
+        session.add(hub_merchant)
         await session.commit()
 
         tables_to_check = [

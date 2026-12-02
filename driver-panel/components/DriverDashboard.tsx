@@ -36,6 +36,7 @@ function resolveDriverTabFromPath(path: string | null): DriverNavTab {
 }
 
 export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } = {}) {
+  const changingAvailability = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
   const [activeTab, setActiveTab] = useState<DriverNavTab>(() => initialSlug || resolveDriverTabFromPath(pathname));
@@ -79,6 +80,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
   const [gpsActive, setGpsActive] = useState(false);
 
   const lastLocationSentAt = useRef(0);
+  const cashAttempt = useRef<{ tripId: string; amount: number; key: string } | null>(null);
 
 
   function requestBrowserGps() {
@@ -156,7 +158,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
 
       setError(null);
     } catch (err: any) {
-      setError(err.message || 'Unable to connect to driver dispatch server');
+      setError(err.message || 'Unable to load your delivery information');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -173,10 +175,11 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
       if (!token) return;
       const wsUrl =
         process.env.NEXT_PUBLIC_WS_URL ||
-        `ws://${window.location.hostname}:8000/api/v1/ws/connect?token=${token}`;
+        `ws://${window.location.hostname}:8080/api/v1/ws/connect`;
 
       try {
         socket = new WebSocket(wsUrl);
+        socket.onopen = () => socket?.send(JSON.stringify({ event: 'auth', data: { token } }));
         socket.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
@@ -219,17 +222,23 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
   }, [loadData]);
 
   async function handleToggleOnline() {
+    if (changingAvailability.current) return;
+    changingAvailability.current = true;
+    setActionError(null);
+    setActionSuccess(null);
     try {
       const res = await driverApi.toggleOnline();
       setFeedData((prev: any) => ({ ...prev, isOnline: res.isOnline }));
       setProfile((prev: any) => ({ ...prev, isOnline: res.isOnline }));
       setActionSuccess(
         res.isOnline
-          ? 'Driver status marked Online: Accepting nearby delivery dispatches'
-          : 'Driver status marked Offline: Availability paused'
+          ? 'You are online and available for delivery requests.'
+          : 'You are offline and will not receive new delivery requests.'
       );
     } catch (err: any) {
       setActionError(err.message || 'Failed to toggle availability status');
+    } finally {
+      changingAvailability.current = false;
     }
   }
 
@@ -302,7 +311,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
       await driverApi.requestDeliveryOtp(tripId);
       setOtpValue('');
       setIsOtpModalOpen(true);
-      setActionSuccess('Verification OTP sent to contractor mobile number.');
+      setActionSuccess('The contractor can view the verification code in order tracking.');
     } catch (err: any) {
       setActionError(err.message || 'Failed to generate delivery OTP.');
     } finally {
@@ -318,12 +327,31 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
     try {
       setActionLoading('verify_otp');
       await driverApi.verifyDeliveryOtp(tripId, otp.trim());
-      setActionSuccess('Delivery verified and offloading completed successfully. Payout credited.');
+      setActionSuccess('Delivery verified and offloading completed.');
       await loadData(true);
     } catch (err: any) {
       setActionError(err.message || 'Invalid or expired OTP. Please verify with site supervisor.');
     } finally {
       setActionLoading(null);
+    }
+  }
+
+  async function handleCollectCash(tripId: string, amountPaise: number): Promise<boolean> {
+    let attempt = cashAttempt.current;
+    if (!attempt || attempt.tripId !== tripId || attempt.amount !== amountPaise) {
+      attempt = { tripId, amount: amountPaise, key: crypto.randomUUID() };
+      cashAttempt.current = attempt;
+    }
+    setActionError(null);
+    try {
+      await driverApi.collectCash(tripId, amountPaise, attempt.key);
+      cashAttempt.current = null;
+      setActionSuccess('Cash collection recorded.');
+      await loadData(true);
+      return true;
+    } catch (err: any) {
+      setActionError(err.message || 'Cash collection could not be recorded.');
+      return false;
     }
   }
 
@@ -356,7 +384,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
     if (typeof window !== 'undefined') {
       localStorage.removeItem('driver_access_token');
       localStorage.removeItem('access_token');
-      apiClient.setToken(null);
+      void apiClient.signOut();
       setIsAuthenticated(false);
       setProfile(null);
       setFeedData(null);
@@ -380,7 +408,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
   const isOnline = profile?.isOnline ?? feedData?.isOnline ?? false;
   const activeTrip = feedData?.activeTrip;
   const availableTrips = offers;
-  const completedCount = feedData?.todayTripsCount ?? profile?.completedTripsLifetime ?? 0;
+  const completedCount = feedData?.todayTripsCount ?? 0;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col lg:flex-row w-full">
@@ -397,7 +425,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
 
       <div className="flex-1 min-w-0 flex flex-col min-h-screen">
         <header className="lg:hidden fixed top-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/70 shadow-xs">
-          <div className="w-full max-w-md md:max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div className="w-full max-w-md md:max-w-3xl mx-auto px-4 py-1.5 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="relative h-9 w-9 flex items-center justify-center shrink-0">
                 <img
@@ -411,7 +439,7 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
                   Material<span className="text-[#FF6500]">Hub</span>
                 </span>
                 <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest block">
-                  Carrier Dispatch
+                  Driver
                 </span>
               </div>
             </div>
@@ -420,14 +448,10 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
               <button
                 type="button"
                 onClick={handleToggleOnline}
+                aria-pressed={isOnline}
                 aria-label={isOnline ? 'Switch to Inactive' : 'Switch to Active'}
-                className="flex items-center gap-2 py-1 px-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors shadow-xs cursor-pointer"
+                className="flex items-center gap-2 py-1 px-2.5 rounded-xl hover:bg-slate-100 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
               >
-                <span
-                  className={`w-2 h-2 rounded-xs inline-block ${
-                    isOnline ? 'bg-emerald-500' : 'bg-slate-400'
-                  }`}
-                />
                 <span
                   className={`text-xs font-medium ${
                     isOnline ? 'text-emerald-700' : 'text-slate-500'
@@ -448,55 +472,49 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
                 </span>
               </button>
 
-              <button
-                onClick={() => handleTabChange('alerts')}
-                aria-label="View alerts"
-                className="relative w-8 h-8 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-700 transition-colors cursor-pointer"
-              >
-                <FaBell className="h-3.5 w-3.5" />
-                {offers.length > 0 && (
-                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[#F5A623] text-slate-950 font-medium text-[8px] rounded-xs flex items-center justify-center shadow-xs">
-                    {offers.length}
-                  </span>
-                )}
+              <button type="button" onClick={() => handleTabChange('account')} aria-label="View my account"
+                className="w-11 flex items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-sm font-semibold text-white" aria-hidden="true">{(driverName.trim().charAt(0) || 'D').toUpperCase()}</span>
               </button>
             </div>
           </div>
         </header>
 
-        <header className="hidden lg:flex bg-white px-8 py-4 border-b border-slate-200/80 items-center justify-between sticky top-0 z-30 shadow-xs">
+        <header className="hidden lg:flex bg-white px-8 py-2 border-b border-slate-200/80 items-center justify-between sticky top-0 z-30">
           <div>
-            <span className="text-[11px] font-medium text-slate-400 uppercase tracking-widest block">
-              DISPATCH CONSOLE
-            </span>
-            <h1 className="text-xl font-medium text-slate-900 tracking-tight">
-              {activeTab === 'overview' && 'Operations Overview'}
-              {activeTab === 'jobs' && 'Dispatch Board & Deliveries'}
-              {activeTab === 'alerts' && 'System Notifications & Bulletins'}
-              {activeTab === 'account' && 'Carrier Profile & Compliance'}
+            <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
+              {activeTab === 'overview' && 'Overview'}
+              {activeTab === 'jobs' && 'My Deliveries'}
+              {activeTab === 'alerts' && 'Notifications'}
+              {activeTab === 'account' && 'My Account'}
             </h1>
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 py-1.5 px-3 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-500" role="status">
               <span className={`w-2.5 h-2.5 rounded-xs ${gpsActive ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span className="text-xs font-medium text-slate-700">
-                {gpsActive ? 'Live Telemetry Active' : 'Depot Routing Mode'}
+              <span>
+                {gpsActive ? 'Location on' : 'Location off'}
               </span>
             </div>
 
             <button
               type="button"
               onClick={handleToggleOnline}
-              className="flex items-center gap-2.5 py-1.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors shadow-xs cursor-pointer"
+              aria-pressed={isOnline}
+              className="flex items-center gap-2.5 py-1.5 px-3 rounded-xl hover:bg-slate-100 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
             >
-              <span className={`w-2 h-2 rounded-xs ${isOnline ? 'bg-emerald-500' : 'bg-slate-400'}`} />
               <span className={`text-xs font-medium ${isOnline ? 'text-emerald-700' : 'text-slate-500'}`}>
-                {isOnline ? 'Active (Accepting)' : 'Inactive (Off Duty)'}
+                {isOnline ? 'Online' : 'Offline'}
               </span>
               <span className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-lg p-0.5 transition-colors duration-200 ${isOnline ? 'bg-emerald-600' : 'bg-slate-300'}`}>
                 <span className={`inline-block h-4 w-4 transform rounded-md bg-white shadow-xs transition duration-200 ${isOnline ? 'translate-x-4' : 'translate-x-0'}`} />
               </span>
+            </button>
+            <button type="button" onClick={() => handleTabChange('account')} aria-label="View my account"
+              className="flex max-w-48 items-center gap-2.5 pl-3 border-l border-slate-200 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-sm font-semibold text-white" aria-hidden="true">{(driverName.trim().charAt(0) || 'D').toUpperCase()}</span>
+              <span className="truncate text-xs font-medium text-slate-700">{driverName || 'My account'}</span>
             </button>
           </div>
         </header>
@@ -539,11 +557,14 @@ export function DriverDashboard({ initialSlug }: { initialSlug?: DriverNavTab } 
               onToggleOnline={handleToggleOnline}
               activeTrip={activeTrip}
               completedCount={completedCount}
+              weeklyEarnings={feedData?.weeklyPayoutSummary?.weekTotal ?? 0}
+              weeklyTrips={feedData?.weeklyPayoutSummary?.completedTrips ?? 0}
               loading={loading}
               onNavigateTab={(tab) => handleTabChange(tab)}
               onOpenMap={(trip) => setNavTrip(trip)}
               onRequestOtp={handleRequestOtp}
               onVerifyOtp={handleVerifyOtpDirect}
+              onCollectCash={handleCollectCash}
               onUpdateStatus={handleUpdateStatus}
             />
           )}

@@ -23,6 +23,9 @@ from app.models.category import MaterialCategory
 from app.models.product import Product
 from app.models.order import Order, OrderItem
 from app.models.delivery import DeliveryTrip, TripStatus
+from app.models.checkout import CheckoutAttempt
+from app.models.cash import CashMovement
+from app.models.settlement import SettlementEntry, SettlementTerms
 
 import socket
 
@@ -60,6 +63,10 @@ def setup_db_override():
 async def prepare_staging_fixtures():
     """Seed prerequisite merchant, products, vendor, driver, and admin accounts in PostgreSQL."""
     async with PgSessionLocal() as db:
+        await db.execute(delete(SettlementEntry))
+        await db.execute(delete(SettlementTerms))
+        await db.execute(delete(CashMovement))
+        await db.execute(delete(CheckoutAttempt))
         await db.execute(delete(DeliveryTrip))
         await db.execute(delete(OrderItem))
         await db.execute(delete(Order))
@@ -261,14 +268,19 @@ async def test_full_business_workflow():
             },
             "paymentMode": "Cash on Unloading",
         }
-        order_res = await client.post(
-            "/api/v1/buyer/orders", json=order_payload, headers=buyer_headers
-        )
+        import asyncio
+        checkout_headers = {**buyer_headers, "Idempotency-Key": uuid.uuid4().hex}
+        order_res, replay = await asyncio.gather(*(
+            client.post("/api/v1/buyer/orders", json=order_payload, headers=checkout_headers) for _ in range(2)
+        ))
         assert order_res.status_code == 200, order_res.text
         order_data = order_res.json()["data"]
         created_order_id = order_data["orderId"]
         assert created_order_id is not None
         assert order_data["status"] == "confirmed"
+        assert replay.json()["data"]["orderId"] == created_order_id
+        async with PgSessionLocal() as db:
+            assert (await db.get(Product, product_id)).stock_qty == 480
 
         orders_hist = await client.get("/api/v1/buyer/orders", headers=buyer_headers)
         assert orders_hist.status_code == 200
@@ -289,7 +301,7 @@ async def test_full_business_workflow():
         dash_data = v_dash.json()["data"]
         assert dash_data["merchantId"] == merchant_id
         assert "todayRevenue" in dash_data
-        assert "activeOrdersCount" in dash_data
+        assert dash_data["ordersAwaitingActionCount"] == 1
 
         stock_res = await client.post(
             "/api/v1/vendor/update-stock",
@@ -305,6 +317,8 @@ async def test_full_business_workflow():
 
         buyer_v_attempt = await client.get("/api/v1/vendor/dashboard", headers=buyer_headers)
         assert buyer_v_attempt.status_code == 403
+        packed = await client.post(f"/api/v1/vendor/orders/{created_order_id}/pack", headers=vendor_headers)
+        assert packed.status_code == 200, packed.text
 
 
         async with PgSessionLocal() as db:
@@ -348,11 +362,11 @@ async def test_full_business_workflow():
         assert unauthorized_update.status_code in (403, 404)
 
         statuses = [
+            "accepted",
             "arrived_at_store",
             "loaded",
             "in_transit",
             "arrived_at_site",
-            "unloaded_completed",
         ]
         for st in statuses:
             update_res = await client.post(
@@ -367,6 +381,18 @@ async def test_full_business_workflow():
             )
             assert update_res.status_code == 200, f"Failed updating to {st}: {update_res.text}"
             assert update_res.json()["data"]["newStatus"] == st
+
+        otp_response = await client.post("/api/v1/driver/request-delivery-otp", json={"tripId": created_trip_id}, headers=d1_headers)
+        assert otp_response.status_code == 200, otp_response.text
+        tracking = await client.get(f"/api/v1/buyer/orders/{created_order_id}/tracking", headers=buyer_headers)
+        otp = tracking.json()["data"]["verificationOtp"]
+        assert otp
+        cash = await client.post(f"/api/v1/driver/trips/{created_trip_id}/cash", headers={
+            **d1_headers, "Idempotency-Key": uuid.uuid4().hex,
+        }, json={"amountPaise": round(order_data["grandTotal"] * 100)})
+        assert cash.status_code == 200, cash.text
+        completed = await client.post("/api/v1/driver/verify-delivery-otp", json={"tripId": created_trip_id, "otp": otp}, headers=d1_headers)
+        assert completed.status_code == 200, completed.text
 
         async with PgSessionLocal() as db:
             completed_trip = (
@@ -389,6 +415,20 @@ async def test_full_business_workflow():
         assert adm_login.status_code == 200, adm_login.text
         admin_token = adm_login.json()["data"]["access_token"]
         admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+        deposit = await client.post(f"/api/v1/admin/payments/{created_order_id}/cash-remittance", headers={
+            **admin_headers, "Idempotency-Key": uuid.uuid4().hex,
+        }, json={"amountPaise": round(order_data["grandTotal"] * 100), "reference": "PG-WORKFLOW-DEPOSIT"})
+        assert deposit.status_code == 200, deposit.text
+        ledger = await client.get(f"/api/v1/admin/settlements/orders/{created_order_id}", headers=admin_headers)
+        assert ledger.status_code == 200, ledger.text
+        assert {row["kind"] for row in ledger.json()["data"]["entries"]} == {"cash_collection", "cash_remittance", "accrual"}
+        driver_statement = await client.get("/api/v1/driver/settlements", headers=d1_headers)
+        assert driver_statement.status_code == 200, driver_statement.text
+        assert driver_statement.json()["data"]["balancePaise"] > 0
+        vendor_statement = await client.get("/api/v1/vendor/settlements", headers=vendor_headers)
+        assert vendor_statement.status_code == 200, vendor_statement.text
+        assert vendor_statement.json()["data"]["balancePaise"] > 0
 
         adm_res = await client.get("/api/v1/admin/overview", headers=admin_headers)
         assert adm_res.status_code == 200

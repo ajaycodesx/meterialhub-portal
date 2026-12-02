@@ -14,11 +14,17 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Select, SelectOption } from '../ui/Select';
+import { PaymentExceptions } from './PaymentExceptions';
+import { CashReconciliation } from './CashReconciliation';
+import { SettlementControls } from './SettlementControls';
 
 const PAYMENT_STATUS_OPTIONS: SelectOption[] = [
   { label: 'All Payments', value: 'all' },
   { label: 'Captured', value: 'captured' },
   { label: 'Refunded', value: 'refunded' },
+  { label: 'Cash held by driver', value: 'cash held by driver' },
+  { label: 'Cash short', value: 'cash short' },
+  { label: 'Cash reconciled', value: 'cash reconciled' },
   { label: 'Pending', value: 'pending' }
 ];
 
@@ -37,8 +43,15 @@ export const FinanceSection: React.FC = () => {
   const [selectedPayment, setSelectedPayment] = useState<any | null>(null);
   const [refundAmount, setRefundAmount] = useState<number>(0);
   const [refundReason, setRefundReason] = useState<string>('');
+  const [refundKey, setRefundKey] = useState('');
   const [submittingRefund, setSubmittingRefund] = useState<boolean>(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [cashOrder, setCashOrder] = useState<{ id: string; heldPaise: number; key: string } | null>(null);
+  const [deposit, setDeposit] = useState('');
+  const [depositReference, setDepositReference] = useState('');
+  const [recordingDeposit, setRecordingDeposit] = useState(false);
+  const [cashRevision, setCashRevision] = useState(0);
+  const depositedPaise = /^\d+(?:\.\d{1,2})?$/.test(deposit.trim()) ? Math.round(Number(deposit) * 100) : 0;
 
   async function fetchPayments() {
     setLoading(true);
@@ -69,9 +82,10 @@ export const FinanceSection: React.FC = () => {
     fetchPayments();
   }
 
-  function openRefundModal(payment: any) {
+  function openRefundModal(payment: any, retry?: { key: string; amount: number }) {
     setSelectedPayment(payment);
-    setRefundAmount(payment.grandTotal || 0);
+    setRefundKey(retry?.key || crypto.randomUUID());
+    setRefundAmount(retry?.amount ?? payment.refundableAmount ?? 0);
     setRefundReason('');
     setRefundModalOpen(true);
   }
@@ -80,13 +94,14 @@ export const FinanceSection: React.FC = () => {
     if (!selectedPayment) return;
     setSubmittingRefund(true);
     try {
-      await adminApi.processRefund(
+      const result = await adminApi.processRefund(
         selectedPayment.orderId,
         refundAmount || null,
-        refundReason || 'Contractor material return or cancellation'
+        refundReason || 'Contractor material return or cancellation',
+        refundKey,
       );
       setRefundModalOpen(false);
-      setActionSuccess(`Refund of INR ${refundAmount} initiated for order #${selectedPayment.orderId}`);
+      setActionSuccess(`Refund of INR ${result.amount}: ${result.status}.`);
       fetchPayments();
       setTimeout(() => setActionSuccess(null), 4000);
     } catch (err: any) {
@@ -96,21 +111,35 @@ export const FinanceSection: React.FC = () => {
     }
   }
 
+  async function recordDeposit() {
+    if (!cashOrder || recordingDeposit || depositedPaise <= 0 || depositedPaise > cashOrder.heldPaise || depositReference.trim().length < 3) return;
+    setRecordingDeposit(true);
+    setError(null);
+    try {
+      await adminApi.reconcileCash(cashOrder.id, depositedPaise, depositReference.trim(), cashOrder.key);
+      setCashOrder(null);
+      setActionSuccess('Verified cash deposit recorded.');
+      setCashRevision(revision => revision + 1);
+      await fetchPayments();
+    } catch (err: any) {
+      setError(err.message || 'Could not record the deposit.');
+    } finally {
+      setRecordingDeposit(false);
+    }
+  }
+
   const totalCaptured = payments
     .filter((p) => p.paymentStatus === 'Captured')
     .reduce((acc, p) => acc + (p.grandTotal || 0), 0);
 
   const totalCommissions = payments
-    .filter((p) => p.paymentStatus === 'Captured')
     .reduce((acc, p) => acc + (p.platformFee || 0), 0);
 
   const totalSettlements = payments
-    .filter((p) => p.paymentStatus === 'Captured')
     .reduce((acc, p) => acc + (p.netSettlement || 0), 0);
 
   const totalRefunded = payments
-    .filter((p) => p.paymentStatus === 'Refunded')
-    .reduce((acc, p) => acc + (p.grandTotal || 0), 0);
+    .reduce((acc, p) => acc + (p.refundedAmount || 0), 0);
 
   const totalPages = Math.ceil(totalCount / limit) || 1;
 
@@ -136,24 +165,28 @@ export const FinanceSection: React.FC = () => {
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-1">
           <p className="text-xs font-medium text-slate-500">Gross Captured Volume</p>
           <p className="text-xl font-medium text-slate-900">INR {totalCaptured.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-slate-400">Razorpay captured & online UPI</p>
+          <p className="text-[11px] text-slate-400">Captured payments on this page</p>
         </div>
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-xs font-medium text-slate-500">Platform Take-Rate (5%)</p>
+          <p className="text-xs font-medium text-slate-500">Booked platform fees</p>
           <p className="text-xl font-medium text-emerald-600">INR {totalCommissions.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-slate-400">Direct marketplace margin</p>
+          <p className="text-[11px] text-slate-400">After recorded refunds on this page</p>
         </div>
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-xs font-medium text-slate-500">Payable Merchant Balance</p>
+          <p className="text-xs font-medium text-slate-500">Booked vendor dues</p>
           <p className="text-xl font-medium text-slate-900">INR {totalSettlements.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-slate-400">Net store escrow payout</p>
+          <p className="text-[11px] text-slate-400">After fees on this page</p>
         </div>
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-1">
-          <p className="text-xs font-medium text-slate-500">Total Processed Refunds</p>
+          <p className="text-xs font-medium text-slate-500">Processed refunds</p>
           <p className="text-xl font-medium text-rose-600">INR {totalRefunded.toLocaleString('en-IN')}</p>
-          <p className="text-[11px] text-slate-400">Reversed contractor payments</p>
+          <p className="text-[11px] text-slate-400">Recorded refunds on this page</p>
         </div>
       </div>
+
+      <PaymentExceptions onReconciled={fetchPayments} />
+      <CashReconciliation revision={cashRevision} />
+      <SettlementControls />
 
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
         <form onSubmit={handleSearch} className="w-full md:w-96 flex items-center gap-2">
@@ -163,7 +196,7 @@ export const FinanceSection: React.FC = () => {
             onChange={(e) => setSearch(e.target.value)}
             icon={<FaMagnifyingGlass />}
           />
-          <Button type="submit" size="sm" variant="secondary">
+          <Button type="submit" size="lg" variant="secondary">
             Search
           </Button>
         </form>
@@ -186,13 +219,13 @@ export const FinanceSection: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/60 text-slate-500 font-medium uppercase tracking-wider text-[11px]">
-                <th className="py-3.5 pl-4">Order ID & Invoice</th>
+                <th className="py-3.5 pl-4">Order ID & Reference</th>
                 <th className="py-3.5">Payment Reference</th>
                 <th className="py-3.5">Method</th>
                 <th className="py-3.5">Counterparties</th>
                 <th className="py-3.5 text-right">Gross Total</th>
                 <th className="py-3.5 text-right">Platform Fee</th>
-                <th className="py-3.5 text-right">Net Settlement</th>
+                <th className="py-3.5 text-right">Booked Vendor Dues</th>
                 <th className="py-3.5 text-center">Payment Status</th>
                 <th className="py-3.5 pr-4 text-right">Action</th>
               </tr>
@@ -216,7 +249,7 @@ export const FinanceSection: React.FC = () => {
                   <tr key={p.orderId} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3.5 pl-4">
                       <p className="font-medium text-slate-900">#{p.orderId}</p>
-                      <p className="text-[11px] text-slate-400">{p.invoiceNumber || 'MH-INV-AUTO'}</p>
+                      <p className="text-[11px] text-slate-400">{p.invoiceNumber || '—'}</p>
                     </td>
                     <td className="py-3.5">
                       <p className="font-mono text-slate-700 font-medium text-[11px]">{p.paymentId}</p>
@@ -250,9 +283,20 @@ export const FinanceSection: React.FC = () => {
                       >
                         {p.paymentStatus}
                       </span>
+                      {p.cash && p.cash.collectedPaise > 0 && <p className="text-[11px] text-slate-500">
+                        ₹{(p.cash.collectedPaise / 100).toFixed(2)} collected · ₹{(p.cash.remittedPaise / 100).toFixed(2)} deposited
+                      </p>}
                     </td>
                     <td className="py-3.5 pr-4 text-right">
-                      {p.paymentStatus !== 'Refunded' && (
+                      {p.cash?.heldByDriverPaise > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => {
+                          setCashOrder({ id: p.orderId, heldPaise: p.cash.heldByDriverPaise, key: crypto.randomUUID() });
+                          setDeposit((p.cash.heldByDriverPaise / 100).toFixed(2));
+                          setDepositReference('');
+                          setError(null);
+                        }}>Record deposit</Button>
+                      )}
+                      {p.refundableAmount > 0 && (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -263,6 +307,11 @@ export const FinanceSection: React.FC = () => {
                           Refund
                         </Button>
                       )}
+                      {p.refundsAwaitingSubmission?.map((refund: { key: string; amount: number }) => (
+                        <Button key={refund.key} size="sm" variant="ghost" onClick={() => openRefundModal(p, refund)}>
+                          Retry refund ₹{refund.amount}
+                        </Button>
+                      ))}
                     </td>
                   </tr>
                 ))
@@ -298,6 +347,19 @@ export const FinanceSection: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <Modal isOpen={cashOrder !== null} onClose={() => { if (!recordingDeposit) setCashOrder(null); }} title="Record verified cash deposit">
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">Enter the amount received and the bank deposit or handover reference.</p>
+          <Input label="Amount received (₹)" value={deposit} onChange={event => setDeposit(event.target.value)} inputMode="decimal" />
+          <Input label="Deposit or handover reference" value={depositReference} maxLength={128}
+            onChange={event => setDepositReference(event.target.value)} />
+          {error && <p className="text-sm text-rose-700" role="alert">{error}</p>}
+          <Button variant="primary" isLoading={recordingDeposit}
+            disabled={depositedPaise <= 0 || depositedPaise > (cashOrder?.heldPaise ?? 0) || depositReference.trim().length < 3}
+            onClick={recordDeposit}>Confirm deposit</Button>
+        </div>
+      </Modal>
 
       <Modal
         isOpen={refundModalOpen}

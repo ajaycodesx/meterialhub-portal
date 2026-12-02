@@ -158,3 +158,28 @@ async def test_only_one_driver_can_accept_a_trip(async_client: AsyncClient):
 
     # The trip is no longer offered to anyone.
     assert await offers_for(async_client, second_driver, order_id) == []
+
+
+async def test_admin_reassignment_cancels_old_offer_and_checks_capacity(async_client: AsyncClient):
+    await isolate_driver("u_driver_1")
+    await set_store_location(async_client)
+    await locate(async_client, "u_driver_1", STORE_LAT + 0.001, STORE_LNG + 0.001)
+    small = await make_driver(STORE_LAT + 0.002, STORE_LNG + 0.002, capacity=0.5)
+    replacement = await make_driver(STORE_LAT + 0.003, STORE_LNG + 0.003, capacity=3.5)
+    order_id = await place_cash_order(async_client, quantity=10)
+    await cycle()
+    offer = (await offers_for(async_client, "u_driver_1", order_id))[0]
+    url = f"{API}/admin/orders/{order_id}/reassign-driver"
+
+    rejected = await async_client.post(url, json={"driverId": small, "reason": "Vehicle check"}, headers=auth("u_admin_1"))
+    assert rejected.status_code == 409, rejected.text
+    assert len(await offers_for(async_client, "u_driver_1", order_id)) == 1
+
+    assigned = await async_client.post(url, json={"driverId": replacement, "reason": "Manual dispatch"}, headers=auth("u_admin_1"))
+    assert assigned.status_code == 200, assigned.text
+    assert await offers_for(async_client, "u_driver_1", order_id) == []
+    accepted = await async_client.post(f"{API}/driver/offers/{offer['offerId']}/accept", headers=auth("u_driver_1"))
+    assert accepted.status_code == 409
+    async with AsyncSessionLocal() as session:
+        stored = await session.get(DispatchOffer, offer["offerId"])
+        assert stored.status == "cancelled"

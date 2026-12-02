@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import {
   FaCircleCheck,
@@ -8,7 +8,7 @@ import {
   FaXmark,
   FaBell
 } from 'react-icons/fa6';
-import { vendorApi, authApi, apiClient } from '../lib/api';
+import { vendorApi, authApi, apiClient, type Promotion, type PromotionTerms } from '../lib/api';
 import { VendorSidebar, VendorTab } from './layout/VendorSidebar';
 import { VendorHeader } from './layout/VendorHeader';
 
@@ -43,6 +43,7 @@ function resolveTabFromPath(path: string | null): VendorTab {
 import { SignInView } from './SignInView';
 
 export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {}) {
+  const changingAvailability = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
   const [activeTab, setActiveTab] = useState<VendorTab>(() => initialSlug || resolveTabFromPath(pathname));
@@ -71,8 +72,7 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
   const [products, setProducts] = useState<any[]>([]);
   const [quotes, setQuotes] = useState<any[]>([]);
   const [commodityRates, setCommodityRates] = useState<any[]>([]);
-  const [deals, setDeals] = useState<any[]>([]);
-  const [settlementData, setSettlementData] = useState<any>(null);
+  const [deals, setDeals] = useState<Promotion[]>([]);
   const [profile, setProfile] = useState<any>(null);
 
   const [isWsConnected, setIsWsConnected] = useState(false);
@@ -119,7 +119,6 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
         vendorApi.getBoqQuotes(),
         vendorApi.getCommodityRates(),
         vendorApi.getDeals(),
-        vendorApi.getSettlements(),
         vendorApi.getProfile()
       ]);
 
@@ -134,7 +133,6 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
         quotesRes,
         ratesRes,
         dealsRes,
-        settleRes,
         profRes
       ] = results;
 
@@ -162,12 +160,11 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
         const val: any = dealsRes.value;
         setDeals(Array.isArray(val) ? val : (val?.deals || val?.items || []));
       }
-      if (settleRes.status === 'fulfilled') setSettlementData(settleRes.value);
       if (profRes.status === 'fulfilled') setProfile(profRes.value);
 
       setError(null);
     } catch (err: any) {
-      setError(err.message || 'Unable to connect to depot backend');
+      setError(err.message || 'Unable to load your store details');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -184,14 +181,18 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       if (!token) return;
       const wsUrl =
         process.env.NEXT_PUBLIC_WS_URL ||
-        `ws://${window.location.hostname}:8000/api/v1/ws/connect?token=${token}`;
+        `ws://${window.location.hostname}:8080/api/v1/ws/connect`;
 
       try {
         socket = new WebSocket(wsUrl);
-        socket.onopen = () => setIsWsConnected(true);
+        socket.onopen = () => socket?.send(JSON.stringify({ event: 'auth', data: { token } }));
         socket.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
+            if (msg.event === 'authenticated') {
+              setIsWsConnected(true);
+              return;
+            }
             if (['order_status_update', 'new_order', 'trip_status_update'].includes(msg.event)) {
               if (msg.event === 'new_order') {
                 playOrderChime();
@@ -227,20 +228,24 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
   }, [loadAllData]);
 
   async function handleToggleOnline() {
+    if (changingAvailability.current) return;
+    changingAvailability.current = true;
     try {
       const res = await vendorApi.toggleOnline();
       setProfile((prev: any) => ({ ...prev, isOnline: res.isOnline }));
       setFeedbackToast({
         type: 'success',
         message: res.isOnline
-          ? 'Depot marked Online: Accepting contractor orders'
-          : 'Depot marked Offline: Paused incoming order flow'
+          ? 'Your store is online and can receive orders.'
+          : 'Your store is offline and will not receive new orders.'
       });
     } catch (err: any) {
       setFeedbackToast({
         type: 'error',
-        message: err.message || 'Failed to toggle depot status'
+        message: err.message || 'Could not update your store status'
       });
+    } finally {
+      changingAvailability.current = false;
     }
   }
 
@@ -266,7 +271,7 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       await vendorApi.rejectOrder(orderId, reason);
       setFeedbackToast({
         type: 'success',
-        message: `Order #${orderId.slice(0, 8).toUpperCase()} rejected. Escrow returned.`
+        message: `Order #${orderId.slice(0, 8).toUpperCase()} rejected.`
       });
       await loadAllData(true);
     } catch (err: any) {
@@ -283,13 +288,13 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       await vendorApi.createProduct(data);
       setFeedbackToast({
         type: 'success',
-        message: `Material SKU "${data.title}" successfully published to catalog.`
+        message: `Material "${data.title}" added successfully.`
       });
       await loadAllData(true);
     } catch (err: any) {
       setFeedbackToast({
         type: 'error',
-        message: err.message || 'Failed to create product SKU'
+        message: err.message || 'Could not add the material'
       });
       throw err;
     }
@@ -300,13 +305,13 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       await vendorApi.updateProduct(productId, data);
       setFeedbackToast({
         type: 'success',
-        message: `Material SKU updated successfully.`
+        message: `Material updated successfully.`
       });
       await loadAllData(true);
     } catch (err: any) {
       setFeedbackToast({
         type: 'error',
-        message: err.message || 'Failed to update product SKU'
+        message: err.message || 'Could not update the material'
       });
       throw err;
     }
@@ -317,13 +322,13 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       await vendorApi.deleteProduct(productId);
       setFeedbackToast({
         type: 'success',
-        message: `Material SKU removed from catalog.`
+        message: `Material removed from your listings.`
       });
       await loadAllData(true);
     } catch (err: any) {
       setFeedbackToast({
         type: 'error',
-        message: err.message || 'Failed to delete product SKU'
+        message: err.message || 'Could not remove the material'
       });
       throw err;
     }
@@ -346,9 +351,9 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
     }
   }
 
-  async function handleSubmitBoqQuote(quoteId: string, estimatedTotal: number, notes?: string) {
+  async function handleSubmitBoqQuote(quoteId: string, estimatedTotal: number, notes?: string, validForDays = 7, detailedTerms?: import('../lib/api').QuoteDetailedTerms) {
     try {
-      await vendorApi.submitBoqQuote(quoteId, estimatedTotal, notes);
+      await vendorApi.submitBoqQuote(quoteId, estimatedTotal, notes, validForDays, detailedTerms);
       setFeedbackToast({
         type: 'success',
         message: `Wholesale bid of ₹${estimatedTotal.toLocaleString('en-IN')} submitted to builder!`
@@ -363,18 +368,18 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
     }
   }
 
-  async function handleProposeDeal(data: any) {
+  async function handleProposeDeal(data: PromotionTerms) {
     try {
       await vendorApi.proposeDeal(data);
       setFeedbackToast({
         type: 'success',
-        message: `Promotional deal "${data.title}" published!`
+        message: 'Promotion submitted for admin review.'
       });
       await loadAllData(true);
     } catch (err: any) {
       setFeedbackToast({
         type: 'error',
-        message: err.message || 'Failed to publish deal'
+        message: err.message || 'Failed to submit promotion'
       });
       throw err;
     }
@@ -386,7 +391,7 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
       setProfile(res);
       setFeedbackToast({
         type: 'success',
-        message: 'Depot business profile and address updated successfully!'
+        message: 'Store details updated successfully.'
       });
       await loadAllData(true);
     } catch (err: any) {
@@ -423,11 +428,12 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
         isOnline={profile?.isOnline ?? dashboardData?.isOnline ?? true}
         onToggleOnline={handleToggleOnline}
         onLogout={() => {
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem('vendor_access_token');
-            localStorage.removeItem('access_token');
-            window.location.reload();
-          }
+          apiClient.signOut().finally(() => {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('access_token');
+              window.location.reload();
+            }
+          });
         }}
       />
 
@@ -598,15 +604,11 @@ export function VendorDashboard({ initialSlug }: { initialSlug?: VendorTab } = {
               commodityRates={commodityRates}
               deals={deals}
               onProposeDeal={handleProposeDeal}
-              onRefresh={() => loadAllData(false)}
             />
           )}
 
           {activeTab === 'finance' && (
-            <VendorFinanceSection
-              settlementData={settlementData}
-              onRefresh={() => loadAllData(false)}
-            />
+            <VendorFinanceSection />
           )}
         </main>
       </div>

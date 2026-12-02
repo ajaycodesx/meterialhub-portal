@@ -18,6 +18,7 @@ import {
   FaTriangleExclamation,
   FaClock
 } from 'react-icons/fa6';
+import { Input } from '../ui/Input';
 
 interface DriverOverviewTabProps {
   driverName: string;
@@ -25,11 +26,14 @@ interface DriverOverviewTabProps {
   onToggleOnline: () => Promise<void>;
   activeTrip: any;
   completedCount: number;
+  weeklyEarnings: number;
+  weeklyTrips: number;
   loading?: boolean;
   onNavigateTab: (tab: 'overview' | 'jobs' | 'alerts' | 'account') => void;
   onOpenMap: (trip: any) => void;
   onRequestOtp: (tripId: string) => Promise<void>;
   onVerifyOtp: (tripId: string, otp: string) => Promise<void>;
+  onCollectCash: (tripId: string, amountPaise: number) => Promise<boolean>;
   onUpdateStatus: (tripId: string, status: string, message: string) => Promise<void>;
 }
 
@@ -39,17 +43,35 @@ export function DriverOverviewTab({
   onToggleOnline,
   activeTrip,
   completedCount,
+  weeklyEarnings,
+  weeklyTrips,
   loading = false,
   onNavigateTab,
   onOpenMap,
   onRequestOtp,
   onVerifyOtp,
+  onCollectCash,
   onUpdateStatus,
 }: DriverOverviewTabProps) {
   const [inlineOtp, setInlineOtp] = useState('');
   const [otpSubmitting, setOtpSubmitting] = useState(false);
   const [stepLoading, setStepLoading] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
+  const [cashInput, setCashInput] = useState('');
+  const [savingCash, setSavingCash] = useState(false);
+  const uncollected = activeTrip?.cash?.uncollectedPaise ?? 0;
+  const cashAmount = /^\d+(?:\.\d{1,2})?$/.test(cashInput.trim()) ? Math.round(Number(cashInput) * 100) : 0;
+
+  async function submitCash(event: React.FormEvent) {
+    event.preventDefault();
+    if (savingCash || cashAmount <= 0 || cashAmount > uncollected) return;
+    setSavingCash(true);
+    try {
+      if (await onCollectCash(activeTrip.tripId, cashAmount)) setCashInput('');
+    } finally {
+      setSavingCash(false);
+    }
+  }
 
   if (loading && !activeTrip) {
     return (
@@ -111,7 +133,7 @@ export function DriverOverviewTab({
     <div className="space-y-6 pb-24 lg:pb-8">
       <div className="pt-1 space-y-0.5">
         <span className="text-[11px] font-medium text-slate-400 uppercase tracking-widest block">
-          DISPATCH FEED
+          DELIVERY UPDATES
         </span>
         <h1 className="text-2xl sm:text-3xl font-medium text-slate-900 tracking-tight">
           Good morning, {driverName.split(' ')[0]}
@@ -183,12 +205,12 @@ export function DriverOverviewTab({
 
                 <h2 className="text-lg sm:text-xl font-medium text-white tracking-tight leading-snug">
                   {isOnline
-                    ? 'You are online and ready for dispatch.'
+                    ? 'You are online and available for deliveries.'
                     : 'You are currently offline.'}
                 </h2>
 
                 <p className="text-xs text-slate-400 font-medium leading-relaxed max-w-xs">
-                  Dispatch and vendors use your status before offering a new vehicle assignment.
+                  Your availability helps stores find a driver for deliveries.
                 </p>
               </div>
 
@@ -238,10 +260,10 @@ export function DriverOverviewTab({
                       : tripStatus === 'in_transit'
                       ? 'In Transit'
                       : tripStatus === 'loaded'
-                      ? 'Loaded · Depart Site'
+                      ? 'Loaded · Ready to Depart'
                       : tripStatus === 'arrived_at_store'
-                      ? 'At Depot Loading'
-                      : 'Awaiting buyer OTP'}
+                      ? 'At the Store'
+                      : tripStatus === 'assigned' ? 'Assigned' : 'Accepted'}
                   </span>
                 </div>
 
@@ -299,6 +321,20 @@ export function DriverOverviewTab({
                   </div>
                 </div>
 
+                {tripStatus === 'assigned' && (
+                  <button type="button" onClick={async () => {
+                    setStepLoading(true);
+                    try {
+                      await onUpdateStatus(activeTrip.tripId, 'accepted', 'Assignment accepted.');
+                    } finally {
+                      setStepLoading(false);
+                    }
+                  }} disabled={stepLoading}
+                    className="w-full py-3 bg-[#FF6500] hover:bg-[#E05800] text-white font-medium rounded-2xl text-xs transition-colors cursor-pointer">
+                    Accept Assignment
+                  </button>
+                )}
+
                 {tripStatus === 'accepted' && (
                   <button
                     onClick={async () => {
@@ -313,7 +349,7 @@ export function DriverOverviewTab({
                     className="w-full py-3 bg-[#FF6500] hover:bg-[#E05800] text-white font-medium rounded-2xl flex items-center justify-center gap-2 text-xs transition-colors cursor-pointer"
                   >
                     <FaTruckRampBox className="h-4 w-4" />
-                    <span>Mark Arrived at Vendor Depot</span>
+                    <span>Confirm Arrival at Store</span>
                   </button>
                 )}
 
@@ -349,7 +385,7 @@ export function DriverOverviewTab({
                     className="w-full py-3 bg-[#FF6500] hover:bg-[#E05800] text-white font-medium rounded-2xl flex items-center justify-center gap-2 text-xs transition-colors cursor-pointer"
                   >
                     <FaTruckFast className="h-4 w-4" />
-                    <span>Depart Depot (In Transit)</span>
+                    <span>Start Delivery</span>
                   </button>
                 )}
 
@@ -386,27 +422,38 @@ export function DriverOverviewTab({
                     </div>
 
                     <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                      Enter the 4-digit handover OTP from {buyerName} to confirm material offload and complete delivery.
+                      Enter the six-digit handover OTP from {buyerName} to confirm material offload and complete delivery.
                     </p>
 
-                    <form onSubmit={handleVerifySubmit} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                      <div className="relative w-full sm:w-64">
-                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <FaKey className="h-3.5 w-3.5" />
-                        </div>
-                        <input
+                    {activeTrip?.cash && (
+                      <div className="space-y-2 rounded-xl bg-white p-3 text-xs text-slate-700">
+                        <p>Cash collected ₹{(activeTrip.cash.collectedPaise / 100).toFixed(2)} of ₹{(activeTrip.cash.duePaise / 100).toFixed(2)}</p>
+                        {uncollected > 0 && (
+                          <form onSubmit={submitCash} className="grid w-full min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                            <Input label="Cash received now (₹)" aria-label="Cash received now in rupees" value={cashInput}
+                              onChange={event => setCashInput(event.target.value)} inputMode="decimal" />
+                            <button type="submit" disabled={savingCash || cashAmount <= 0 || cashAmount > uncollected}
+                              className="rounded-lg bg-slate-900 px-3 py-2 text-white disabled:opacity-50">{savingCash ? 'Recording…' : 'Record cash'}</button>
+                          </form>
+                        )}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleVerifySubmit} className="grid w-full min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <Input
                           type="text"
+                          aria-label="Delivery verification OTP"
+                          icon={<FaKey className="h-3.5 w-3.5" />}
                           value={inlineOtp}
                           onChange={(e) => setInlineOtp(e.target.value)}
-                          placeholder="Enter 4-digit OTP"
+                          placeholder="Enter six-digit OTP"
                           maxLength={6}
-                          className="w-full pl-9 pr-3 py-2.5 bg-white rounded-xl border border-slate-200 text-xs font-medium tracking-widest text-slate-900 placeholder:text-slate-400 placeholder:font-normal placeholder:tracking-normal focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 transition-colors shadow-xs"
+                          className="tracking-widest placeholder:tracking-normal"
                         />
-                      </div>
 
                       <button
                         type="submit"
-                        disabled={otpSubmitting || !inlineOtp.trim()}
+                        disabled={otpSubmitting || uncollected > 0 || !inlineOtp.trim()}
                         className="py-2.5 px-5 bg-[#0F172A] hover:bg-slate-800 text-white font-medium rounded-xl flex items-center justify-center gap-2 text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         {otpSubmitting ? (
@@ -425,7 +472,7 @@ export function DriverOverviewTab({
                         className="font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <FaKey className="h-3 w-3 text-slate-400" />
-                        <span>Resend OTP SMS</span>
+                        <span>Send verification code</span>
                       </button>
 
                       <span className="font-medium text-slate-500 flex items-center gap-1.5">
@@ -446,7 +493,7 @@ export function DriverOverviewTab({
                     No active delivery assignment
                   </h3>
                   <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                    Check available dispatches on the dispatch board or toggle your status online.
+                    Check delivery requests or switch your status online.
                   </p>
                 </div>
                 <button
@@ -464,7 +511,7 @@ export function DriverOverviewTab({
           <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-medium text-slate-400 uppercase tracking-widest block">
-                CARRIER TELEMETRY
+                DELIVERY DETAILS
               </span>
               <span className="text-xs font-medium text-emerald-600">
                 GPS Connected
@@ -503,7 +550,7 @@ export function DriverOverviewTab({
             <div className="flex items-center gap-2">
               <FaMoneyBillWave className="h-4 w-4 text-emerald-600" />
               <h3 className="text-xs font-medium text-slate-900 uppercase tracking-wider">
-                Weekly Earnings Ledger
+                Weekly Trip Earnings
               </h3>
             </div>
 
@@ -512,10 +559,10 @@ export function DriverOverviewTab({
                 EARNINGS THIS WEEK
               </span>
               <span className="text-2xl font-medium text-slate-900 block">
-                {completedCount > 0 ? `₹${(completedCount * 750).toLocaleString('en-IN')}.00` : '₹0.00'}
+                {weeklyEarnings.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}
               </span>
               <span className="text-xs text-slate-500 font-medium">
-                {completedCount} loads completed
+                {weeklyTrips} loads completed
               </span>
             </div>
           </div>
@@ -539,7 +586,7 @@ export function DriverOverviewTab({
               </li>
               <li className="flex items-start gap-2">
                 <FaCircleCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                <span>Report access road blocks immediately to dispatch</span>
+                <span>Report blocked roads to the support team</span>
               </li>
             </ul>
           </div>

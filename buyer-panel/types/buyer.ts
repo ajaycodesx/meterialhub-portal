@@ -62,15 +62,29 @@ export interface HardwareMerchant {
   avatarUrl: string;
 }
 
+export interface SavedSite {
+  id: string;
+  label: string;
+  address: string;
+  pincode: string;
+}
+
 export interface UserProfile {
   name: string;
   phone: string;
   email: string;
   isLoggedIn: boolean;
-  savedAddresses: { id: string; label: string; address: string }[];
+  savedAddresses: SavedSite[];
   gstin?: string;
   bankAccount?: string;
   creditLimit?: number;
+}
+
+export interface ProductPromotion {
+  id: string;
+  dealRate: number;
+  minQuantity: number;
+  expiresAt: string;
 }
 
 export interface Product {
@@ -88,6 +102,28 @@ export interface Product {
   weightKg: number;
   stockQty?: number;
   merchantId?: string;
+  promotions?: ProductPromotion[];
+}
+
+export interface OrderCalculation {
+  itemsTotal: number;
+  totalWeightKg: number;
+  deliveryFee: number;
+  craneFee: number;
+  gstTotal: number;
+  grandTotal: number;
+  recommendedVehicle: string;
+  isDeliverable: boolean;
+  gstBreakdown: Record<string, number>;
+  taxCalculation: 'legacy_estimate' | 'development_scenario';
+  taxFingerprint: string | null;
+  taxDetails: { scenario: { placeOfSupplyStateCode: string; taxTreatment: string; freightTaxRateBps: number } } | null;
+}
+
+export interface BuyerCatalog {
+  products: Product[];
+  merchants: HardwareMerchant[];
+  categories: MaterialCategory[];
 }
 
 export interface CartItem {
@@ -95,3 +131,10 @@ export interface CartItem {
   quantity: number;
 }
 
+
+export interface ProductDetailResponse {
+  product: Product;
+  merchant?: HardwareMerchant | null;
+  category?: MaterialCategory | null;
+  relatedProducts?: Product[];
+}

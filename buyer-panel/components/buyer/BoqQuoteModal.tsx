@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FaFileArrowUp,
   FaBuilding,
@@ -14,44 +14,56 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { buyerApi } from '../../lib/api';
+import type { HardwareMerchant } from '../../types/buyer';
 
 interface BoqQuoteModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  initialMerchantId?: string;
+  initialMaterials?: string;
 }
 
 export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
   isOpen,
   onClose,
-  onSuccess
+  onSuccess,
+  initialMerchantId,
+  initialMaterials,
 }) => {
   const [projectName, setProjectName] = useState('');
   const [deliveryPincode, setDeliveryPincode] = useState('682030');
   const [siteAddress, setSiteAddress] = useState('');
   const [rawMaterialsText, setRawMaterialsText] = useState('');
-  const [fileUrl, setFileUrl] = useState('');
-  const [fileName, setFileName] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
+  const [attachment, setAttachment] = useState<File>();
+  const [suppliers, setSuppliers] = useState<HardwareMerchant[]>([]);
+  const [merchantIds, setMerchantIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setMerchantIds(initialMerchantId ? [initialMerchantId] : []);
+    setRawMaterialsText(initialMaterials || '');
+    setAttachment(undefined);
+    setError(null);
+    buyerApi.getCatalog().then(catalog => {
+      if (active) setSuppliers(catalog.merchants.filter(merchant => merchant.verified));
+    }).catch(() => { if (active) setError('Supplier list is unavailable. You can send the request to MaterialHub operations.'); });
+    return () => { active = false; };
+  }, [initialMaterials, initialMerchantId, isOpen]);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    try {
-      setIsUploading(true);
-      setError(null);
-      setFileName(file.name);
-      const res: any = await buyerApi.uploadFile(file);
-      setFileUrl(res?.file_url || res?.url || `/uploads/${file.name}`);
-    } catch (err: any) {
-      setError(err?.message || 'File upload failed. You can still paste material schedule text.');
-    } finally {
-      setIsUploading(false);
+    if (!file.name.toLowerCase().endsWith('.pdf') || file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setError('Choose a PDF between 1 byte and 10 MB.');
+      return;
     }
+    setError(null);
+    setAttachment(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -60,8 +72,8 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
       setError('Please provide project name, site delivery address, and postal PIN code.');
       return;
     }
-    if (!rawMaterialsText.trim() && !fileUrl) {
-      setError('Please paste your material schedule or upload a BOQ document.');
+    if (!rawMaterialsText.trim() && !attachment) {
+      setError('Please enter your material list or upload a document.');
       return;
     }
 
@@ -73,21 +85,20 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
         deliveryPincode: deliveryPincode.trim(),
         siteAddress: siteAddress.trim(),
         rawMaterialsText: rawMaterialsText.trim(),
-        fileUrl: fileUrl || undefined
-      });
+        merchantIds,
+      }, attachment);
       setIsSuccess(true);
       setTimeout(() => {
         setIsSuccess(false);
         setProjectName('');
         setSiteAddress('');
         setRawMaterialsText('');
-        setFileUrl('');
-        setFileName('');
+        setAttachment(undefined);
         onClose();
         if (onSuccess) onSuccess();
       }, 1500);
     } catch (err: any) {
-      setError(err?.message || 'Failed to submit BOQ quotation request.');
+      setError(err?.message || 'Could not submit your quote request.');
     } finally {
       setSubmitting(false);
     }
@@ -98,8 +109,8 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="lg"
-      title="Request Factory BOQ Quotation"
-      subtitle="Direct factory wholesale estimates for large commercial & residential construction"
+      title="Request a Material Quote"
+      subtitle="Share your material list to request prices for your project"
       icon={<FaFileArrowUp className="h-5 w-5" />}
     >
       {isSuccess ? (
@@ -107,9 +118,9 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
           <div className="h-12 w-12 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-xs">
             <FaCheck className="h-6 w-6" />
           </div>
-          <h3 className="text-base font-semibold text-slate-900">BOQ Quotation Submitted</h3>
+          <h3 className="text-base font-medium text-slate-900">Quote Request Submitted</h3>
           <p className="text-xs font-medium text-slate-600 max-w-sm mx-auto">
-            Our procurement team and regional verified distributors have received your materials schedule. You will be notified with wholesale quotes.
+            Your material list has been submitted. You can review your request in your account.
           </p>
         </div>
       ) : (
@@ -152,10 +163,11 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 block">
+              <label className="text-xs font-medium text-slate-700 block">
                 Bill of Quantities / Material Schedule
               </label>
               <textarea
+                maxLength={1000}
                 rows={4}
                 value={rawMaterialsText}
                 onChange={(e) => setRawMaterialsText(e.target.value)}
@@ -168,30 +180,40 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
               />
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="p-3.5 rounded-2xl bg-slate-800/70 border border-slate-700 space-y-2">
+              <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
                 <div className="flex items-center gap-2">
                   <FaPaperclip className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="text-xs font-semibold text-slate-700">Attach Drawing or Excel Schedule</span>
+                  <span className="text-xs font-medium text-slate-200">Attach a PDF schedule</span>
                 </div>
-                {fileName && (
-                  <span className="text-[11px] font-medium text-emerald-600 truncate max-w-[180px]">
-                    {fileName}
+                {attachment && (
+                  <span className="min-w-0 break-all text-[11px] font-medium text-emerald-600 sm:text-right">
+                    {attachment.name}
                   </span>
                 )}
               </div>
-              <label className="w-full py-2 px-3 rounded-xl border border-dashed border-slate-300 hover:border-[#FF6500] bg-white text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+              <label className="w-full py-2 px-3 rounded-xl border border-dashed border-slate-500 hover:border-[#FF6500] bg-slate-900 text-xs font-medium text-slate-100 flex items-center justify-center gap-2 cursor-pointer transition-colors">
                 <FaFileArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                <span>{isUploading ? 'Uploading file...' : fileName ? 'Change attached file' : 'Select PDF, DWG, or XLSX document'}</span>
+                <span>{attachment ? 'Change attached file' : 'Select a PDF, up to 10 MB'}</span>
                 <input
                   type="file"
-                  accept=".pdf,.xlsx,.xls,.dwg,.csv,.png,.jpg"
+                  accept=".pdf,application/pdf"
                   onChange={handleFileUpload}
                   className="hidden"
-                  disabled={isUploading}
+                  disabled={submitting}
                 />
               </label>
             </div>
+            <fieldset className="max-h-36 space-y-1 overflow-auto rounded-xl border border-slate-700 p-3 text-xs">
+              <legend className="px-1 font-medium text-slate-200">Invite up to five verified suppliers</legend>
+              {suppliers.map(supplier => <label className="flex items-center gap-2" key={supplier.id}>
+                <input type="checkbox" checked={merchantIds.includes(supplier.id)}
+                  disabled={submitting || (merchantIds.length >= 5 && !merchantIds.includes(supplier.id))}
+                  onChange={event => setMerchantIds(ids => event.target.checked ? [...ids, supplier.id] : ids.filter(id => id !== supplier.id))} />
+                {supplier.name}
+              </label>)}
+              {!merchantIds.length && <p className="text-slate-500">This request will go to MaterialHub operations.</p>}
+            </fieldset>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -208,9 +230,9 @@ export const BoqQuoteModal: React.FC<BoqQuoteModalProps> = ({
               type="submit"
               variant="primary"
               size="sm"
-              disabled={submitting || isUploading}
+              disabled={submitting || isSuccess}
             >
-              {submitting ? 'Submitting BOQ...' : 'Submit BOQ Request'}
+              {submitting ? 'Submitting...' : 'Submit Quote Request'}
             </Button>
           </div>
         </form>

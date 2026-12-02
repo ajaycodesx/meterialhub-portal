@@ -9,6 +9,9 @@ import {
   FaSpinner
 } from 'react-icons/fa6';
 import { adminApi } from '../../lib/api';
+import { SellerTaxSettings } from './SellerTaxSettings';
+import { PublicBusinessSettings } from './PublicBusinessSettings';
+import { TaxPreview } from './TaxPreview';
 
 export const SettingsSection: React.FC = () => {
   const [settings, setSettings] = useState<any>({
@@ -54,7 +57,6 @@ export const SettingsSection: React.FC = () => {
     try {
       const res = await adminApi.updateSettings({
         platformCommissionPercent: Number(settings.platformCommissionPercent),
-        defaultGstPercent: Number(settings.defaultGstPercent),
         serviceRadiusKm: Number(settings.serviceRadiusKm),
         autoDispatchEnabled: Boolean(settings.autoDispatchEnabled),
         maintenanceMode: Boolean(settings.maintenanceMode)
@@ -112,7 +114,7 @@ export const SettingsSection: React.FC = () => {
                 Commercial & Financial Parameters
               </h2>
               <p className="text-xs text-slate-400 font-normal mt-0.5">
-                Platform take rates, default taxation, and regional logistics limits
+                Platform take rates and regional logistics limits
               </p>
             </div>
           </div>
@@ -137,19 +139,10 @@ export const SettingsSection: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-slate-700 block mb-1.5">
-                Standard Construction Materials GST (%)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={settings.defaultGstPercent}
-                onChange={(e) => setSettings({ ...settings, defaultGstPercent: e.target.value })}
-                className="w-full bg-slate-50 border border-slate-200/80 rounded-xl px-4 py-3 text-xs font-medium text-slate-900 focus:outline-none focus:border-[#FF6500] transition-colors"
-              />
-              <p className="text-[11px] text-slate-400 font-normal mt-1.5">
-                Default tax rate computed during buyer checkout
-              </p>
+              <p className="text-xs font-medium text-slate-700 mb-1.5">Checkout tax estimate</p>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900">
+                Checkout currently uses a fixed 18% estimate. Product-specific tax configuration and GST invoices are not available yet.
+              </div>
             </div>
           </div>
 
@@ -247,6 +240,9 @@ export const SettingsSection: React.FC = () => {
           </button>
         </div>
       </form>
+      <SellerTaxSettings />
+      <TaxPreview />
+      <PublicBusinessSettings />
     </div>
   );
 };

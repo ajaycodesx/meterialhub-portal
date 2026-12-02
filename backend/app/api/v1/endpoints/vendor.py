@@ -5,6 +5,9 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.user import User, UserRole
 from app.services.vendor_service import VendorService
+from app.services.promotion_service import get_promotion_skus
+from app.services.price_history import list_base_price_history
+from app.services.promotion_history import list_promotion_history
 from app.schemas.vendor import (
     VendorDashboardCompositeResponse,
     StockUpdateRequest,
@@ -180,6 +183,34 @@ async def create_vendor_product(
     return ApiResponse(data=res, message="Product created successfully")
 
 
+@router.get('/products/{product_id}/price-history', response_model=ApiResponse[dict])
+async def get_vendor_price_history(product_id: str, current_user: User = Depends(get_current_user),
+                                   db: AsyncSession = Depends(get_db)):
+    merchant_id = get_vendor_merchant_id(current_user)
+    if not await VendorService._get_merchant_product(db, merchant_id, product_id):
+        raise HTTPException(status_code=404, detail='Material SKU not found')
+    return ApiResponse(data=await list_base_price_history(db, product_id))
+
+
+@router.get('/products/{product_id}/stock-history', response_model=ApiResponse[dict])
+async def get_vendor_stock_history(product_id: str, current_user: User = Depends(get_current_user),
+                                   db: AsyncSession = Depends(get_db)):
+    from app.services.stock_history import list_movements
+    merchant_id = get_vendor_merchant_id(current_user)
+    if not await VendorService._get_merchant_product(db, merchant_id, product_id):
+        raise HTTPException(status_code=404, detail='Material not found')
+    return ApiResponse(data=await list_movements(db, product_id, merchant_id))
+
+
+@router.get('/products/{product_id}/promotion-history', response_model=ApiResponse[dict])
+async def get_vendor_promotion_history(product_id: str, current_user: User = Depends(get_current_user),
+                                       db: AsyncSession = Depends(get_db)):
+    merchant_id = get_vendor_merchant_id(current_user)
+    if not await VendorService._get_merchant_product(db, merchant_id, product_id):
+        raise HTTPException(status_code=404, detail='Material SKU not found')
+    return ApiResponse(data=await list_promotion_history(db, product_id))
+
+
 @router.put("/products/{product_id}", response_model=ApiResponse[dict])
 async def update_vendor_product(
     product_id: str,
@@ -204,7 +235,7 @@ async def delete_vendor_product(
     success = await VendorService.delete_product(db, merchant_id, product_id, current_user.id)
     if not success:
         raise HTTPException(status_code=404, detail="Product not found")
-    return ApiResponse(data={"deleted": True, "productId": product_id}, message="Product deleted")
+    return ApiResponse(data={"deleted": True, "archived": True, "productId": product_id}, message="Product archived")
 
 
 @router.post("/products/{product_id}/adjust-stock", response_model=ApiResponse[dict])
@@ -266,7 +297,10 @@ async def submit_vendor_boq_quote(
     db: AsyncSession = Depends(get_db)
 ):
     merchant_id = get_verified_merchant_id(current_user)
-    success = await VendorService.submit_boq_quote(db, merchant_id, quote_id, req.estimatedTotal, req.notes, current_user.id)
+    success = await VendorService.submit_boq_quote(
+        db, merchant_id, quote_id, req.estimatedTotal, req.notes, current_user.id, req.validForDays,
+        req.detailedTerms.model_dump(mode='json') if req.detailedTerms else None,
+    )
     if not success:
         raise HTTPException(status_code=404, detail="BOQ quote not found")
     return ApiResponse(data={"submitted": True, "quoteId": quote_id}, message="BOQ quote submitted to contractor")
@@ -292,6 +326,15 @@ async def get_vendor_deals(
     return ApiResponse(data=deals, message="Deals retrieved")
 
 
+@router.get("/deals/skus", response_model=ApiResponse[list])
+async def get_vendor_promotion_skus(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    merchant_id = get_verified_merchant_id(current_user)
+    return ApiResponse(data=await get_promotion_skus(db, merchant_id))
+
+
 @router.post("/deals/propose", response_model=ApiResponse[dict])
 async def propose_vendor_deal(
     req: VendorDealProposeRequest,
@@ -299,15 +342,16 @@ async def propose_vendor_deal(
     db: AsyncSession = Depends(get_db)
 ):
     merchant_id = get_verified_merchant_id(current_user)
-    await VendorService.propose_deal(db, merchant_id, req.model_dump(), current_user.id)
+    await VendorService.propose_deal(db, merchant_id, req, current_user.id)
     return ApiResponse(data={"proposed": True}, message="Promotional deal proposed successfully")
 
 
 @router.get("/settlements", response_model=ApiResponse[dict])
 async def get_vendor_settlements(
+    page: int = Query(1, ge=1, le=10_000),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     merchant_id = get_verified_merchant_id(current_user)
-    ledger = await VendorService.get_settlements(db, merchant_id)
+    ledger = await VendorService.get_settlements(db, merchant_id, page)
     return ApiResponse(data=ledger, message="Settlement ledger retrieved")

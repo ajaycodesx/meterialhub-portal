@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Boolean, DateTime, Enum, JSON, Float
+from sqlalchemy import Column, String, Boolean, DateTime, Enum, JSON, Float, Integer
 from app.core.database import Base
 
 
@@ -33,6 +33,9 @@ class User(Base):
 
     verification_reason = Column(String(500), nullable=True)
     proof_documents = Column(JSON, default=dict)
+
+    # Raised on sign-out so every token issued before then stops working.
+    token_version = Column(Integer, default=0, nullable=False, server_default="0")
 
     is_online = Column(Boolean, default=False, nullable=False)
     latitude = Column(Float, nullable=True)

@@ -20,14 +20,16 @@ class ConnectionManager:
         self.active_connections: Dict[str, Set[WebSocket]] = {}
         self.connection_metadata: Dict[WebSocket, Dict[str, Any]] = {}
 
-    async def connect(self, websocket: WebSocket, user_id: str) -> None:
-        """Accept a new WebSocket connection.
+    async def connect(self, websocket: WebSocket, user_id: str, accept: bool = True) -> None:
+        """Register a WebSocket connection.
 
         Args:
             websocket: WebSocket connection
             user_id: User ID for the connection
+            accept: Accept the handshake here. Pass False when the caller already accepted it.
         """
-        await websocket.accept()
+        if accept:
+            await websocket.accept()
 
         if user_id not in self.active_connections:
             self.active_connections[user_id] = set()

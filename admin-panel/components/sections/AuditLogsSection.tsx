@@ -198,7 +198,7 @@ const formatEventSummary = (log: AuditRecord): string => {
     return `Updated spot wholesale commodity benchmark for target ${log.targetId || 'material'}.`;
   }
   if (log.action === 'payment_verified') {
-    return 'Electronic payment confirmed and matched with GST commercial tax invoice.';
+    return 'Electronic payment verified for this order.';
   }
   if (log.action === 'delivery_verified') {
     return 'Site contractor entered cryptographic OTP confirming physical cargo receipt.';
@@ -414,12 +414,12 @@ export const AuditLogsSection: React.FC = () => {
             <div className="h-8 w-8 rounded-xl bg-orange-50 text-[#FF6500] flex items-center justify-center shrink-0">
               <FaShieldHalved className="h-4 w-4" />
             </div>
-            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
+            <h2 className="text-lg sm:text-xl font-medium text-slate-900 tracking-tight">
               Security Audit & Compliance Trail
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 font-normal leading-relaxed">
-            Tamper-evident operational log tracking authentication sessions, material catalog revisions, price adjustments, and financial dispatches.
+            Review account activity, product changes, pricing updates and financial actions.
           </p>
         </div>
 
@@ -429,10 +429,10 @@ export const AuditLogsSection: React.FC = () => {
             size="sm"
             onClick={fetchLogs}
             disabled={loading}
-            className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
+            className="flex items-center gap-2 text-xs font-medium cursor-pointer"
           >
             <FaRotateRight className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh Telemetry</span>
+            <span>Refresh Activity</span>
           </Button>
 
           <Button
@@ -440,7 +440,7 @@ export const AuditLogsSection: React.FC = () => {
             size="sm"
             onClick={exportCsv}
             disabled={filteredLogs.length === 0}
-            className="flex items-center gap-2 text-xs font-semibold cursor-pointer shadow-xs"
+            className="flex items-center gap-2 text-xs font-medium cursor-pointer shadow-xs"
           >
             <FaFileCsv className="h-3.5 w-3.5" />
             <span>Export Compliance CSV</span>
@@ -452,7 +452,7 @@ export const AuditLogsSection: React.FC = () => {
         <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs transition-all duration-300 hover:shadow-md flex items-center justify-between">
           <div className="space-y-1">
             <p className="text-xs font-medium text-slate-500">Audited Platform Events</p>
-            <h3 className="text-xl sm:text-2xl font-semibold text-slate-900">{stats.total}</h3>
+            <h3 className="text-xl sm:text-2xl font-medium text-slate-900">{stats.total}</h3>
             <p className="text-[11px] font-medium text-emerald-600">Tamper-evident operations logged</p>
           </div>
           <div className="h-11 w-11 rounded-2xl bg-slate-50 text-slate-700 flex items-center justify-center shrink-0 shadow-2xs">
@@ -463,7 +463,7 @@ export const AuditLogsSection: React.FC = () => {
         <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs transition-all duration-300 hover:shadow-md flex items-center justify-between">
           <div className="space-y-1">
             <p className="text-xs font-medium text-slate-500">Privileged Sessions</p>
-            <h3 className="text-xl sm:text-2xl font-semibold text-slate-900">{stats.logins}</h3>
+            <h3 className="text-xl sm:text-2xl font-medium text-slate-900">{stats.logins}</h3>
             <p className="text-[11px] font-medium text-blue-600">Console authentication events</p>
           </div>
           <div className="h-11 w-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 shadow-2xs">
@@ -474,7 +474,7 @@ export const AuditLogsSection: React.FC = () => {
         <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs transition-all duration-300 hover:shadow-md flex items-center justify-between">
           <div className="space-y-1">
             <p className="text-xs font-medium text-slate-500">Catalog & Pricing Actions</p>
-            <h3 className="text-xl sm:text-2xl font-semibold text-slate-900">{stats.catalogOverrides}</h3>
+            <h3 className="text-xl sm:text-2xl font-medium text-slate-900">{stats.catalogOverrides}</h3>
             <p className="text-[11px] font-medium text-[#FF6500]">Administrative master data updates</p>
           </div>
           <div className="h-11 w-11 rounded-2xl bg-orange-50 text-[#FF6500] flex items-center justify-center shrink-0 shadow-2xs">
@@ -485,7 +485,7 @@ export const AuditLogsSection: React.FC = () => {
         <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs transition-all duration-300 hover:shadow-md flex items-center justify-between">
           <div className="space-y-1">
             <p className="text-xs font-medium text-slate-500">Cryptographic Integrity</p>
-            <h3 className="text-xl sm:text-2xl font-semibold text-slate-900">{stats.complianceRate}%</h3>
+            <h3 className="text-xl sm:text-2xl font-medium text-slate-900">{stats.complianceRate}%</h3>
             <p className="text-[11px] font-medium text-emerald-600">Zero unauthorized anomalies</p>
           </div>
           <div className="h-11 w-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 shadow-2xs">
@@ -569,7 +569,7 @@ export const AuditLogsSection: React.FC = () => {
                   <tr>
                     <td colSpan={7} className="py-14 text-center text-slate-400">
                       <FaSpinner className="h-6 w-6 animate-spin mx-auto mb-2 text-[#FF6500]" />
-                      <p className="font-medium text-xs sm:text-sm">Connecting to authoritative security audit ledger...</p>
+                      <p className="font-medium text-xs sm:text-sm">Loading activity history...</p>
                     </td>
                   </tr>
                 ) : filteredLogs.length === 0 ? (
@@ -612,7 +612,7 @@ export const AuditLogsSection: React.FC = () => {
                               {meta.icon}
                             </div>
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 group-hover:text-[#FF6500] transition-colors leading-tight">
+                              <p className="font-medium text-slate-900 group-hover:text-[#FF6500] transition-colors leading-tight">
                                 {meta.title}
                               </p>
                               <p className="text-[11px] text-slate-500 font-medium mt-0.5">
@@ -624,9 +624,9 @@ export const AuditLogsSection: React.FC = () => {
 
                         <td className="py-3.5 px-3">
                           <div className="space-y-0.5">
-                            <p className="font-semibold text-slate-900 leading-tight">{actor.name}</p>
+                            <p className="font-medium text-slate-900 leading-tight">{actor.name}</p>
                             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
-                              <span className="text-[#FF6500] font-semibold">{actor.roleDisplay}</span>
+                              <span className="text-[#FF6500] font-medium">{actor.roleDisplay}</span>
                               <span className="h-2 w-px bg-slate-200 inline-block" />
                               <span className="flex items-center gap-1 text-slate-400 truncate max-w-[120px]">
                                 <FaGlobe className="h-2.5 w-2.5 shrink-0" />
@@ -638,7 +638,7 @@ export const AuditLogsSection: React.FC = () => {
 
                         <td className="py-3.5 px-3">
                           <div className="space-y-0.5">
-                            <p className="font-semibold capitalize text-slate-900 leading-tight">
+                            <p className="font-medium capitalize text-slate-900 leading-tight">
                               {l.targetType || 'Platform System'}
                             </p>
                             <p className="text-[11px] text-slate-500 font-medium">
@@ -654,19 +654,19 @@ export const AuditLogsSection: React.FC = () => {
                         </td>
 
                         <td className="py-3.5 px-3 whitespace-nowrap">
-                          <p className="font-semibold text-slate-900 leading-tight">{formattedDate}</p>
+                          <p className="font-medium text-slate-900 leading-tight">{formattedDate}</p>
                           <p className="text-[11px] text-slate-400 font-medium mt-0.5">{formattedTime}</p>
                         </td>
 
                         <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                          <span className="text-xs font-semibold text-emerald-600 inline-flex items-center gap-1.5">
+                          <span className="text-xs font-medium text-emerald-600 inline-flex items-center gap-1.5">
                             <FaCircleCheck className="h-3 w-3" />
                             <span>Verified</span>
                           </span>
                         </td>
 
                         <td className="py-3.5 pr-4 text-right whitespace-nowrap">
-                          <span className="text-xs font-semibold text-slate-700 group-hover:text-[#FF6500] transition-colors inline-flex items-center gap-1">
+                          <span className="text-xs font-medium text-slate-700 group-hover:text-[#FF6500] transition-colors inline-flex items-center gap-1">
                             <span>Inspect</span>
                             <FaChevronRight className="h-2.5 w-2.5" />
                           </span>
@@ -695,7 +695,7 @@ export const AuditLogsSection: React.FC = () => {
         isOpen={Boolean(inspectRecord)}
         onClose={() => setInspectRecord(null)}
         title="Security Audit Record Inspection"
-        subtitle="Cryptographically verified administrative telemetry and state change log"
+        subtitle="Review the details of this activity"
         icon={<FaShieldHalved className="h-5 w-5" />}
         maxWidth="2xl"
       >
@@ -707,7 +707,7 @@ export const AuditLogsSection: React.FC = () => {
                   {getActionMeta(inspectRecord.action).icon}
                 </div>
                 <div>
-                  <h4 className="text-sm sm:text-base font-semibold text-white">
+                  <h4 className="text-sm sm:text-base font-medium text-white">
                     {getActionMeta(inspectRecord.action).title}
                   </h4>
                   <p className="text-xs text-slate-400 font-medium mt-0.5">
@@ -717,7 +717,7 @@ export const AuditLogsSection: React.FC = () => {
               </div>
 
               <div className="text-left sm:text-right">
-                <span className="text-xs font-semibold text-emerald-400 inline-flex items-center gap-1.5">
+                <span className="text-xs font-medium text-emerald-400 inline-flex items-center gap-1.5">
                   <FaCircleCheck className="h-3 w-3" />
                   <span>Audit Signature Verified</span>
                 </span>
@@ -729,17 +729,17 @@ export const AuditLogsSection: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div className="bg-[#121c30] rounded-2xl p-4 border border-slate-800/80 space-y-2.5">
-                <p className="text-xs font-semibold text-[#e6f7ff] uppercase tracking-wider">
+                <p className="text-xs font-medium text-[#e6f7ff] uppercase tracking-wider">
                   Authorizer & Origin Node
                 </p>
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">Actor Identity:</span>
-                    <span className="font-semibold text-white">{formatActorTitle(inspectRecord.actorId, inspectRecord.actorRole).name}</span>
+                    <span className="font-medium text-white">{formatActorTitle(inspectRecord.actorId, inspectRecord.actorRole).name}</span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">Privilege Level:</span>
-                    <span className="font-semibold text-[#FF6500]">{formatActorTitle(inspectRecord.actorId, inspectRecord.actorRole).roleDisplay}</span>
+                    <span className="font-medium text-[#FF6500]">{formatActorTitle(inspectRecord.actorId, inspectRecord.actorRole).roleDisplay}</span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">Actor ID Token:</span>
@@ -753,24 +753,24 @@ export const AuditLogsSection: React.FC = () => {
               </div>
 
               <div className="bg-[#121c30] rounded-2xl p-4 border border-slate-800/80 space-y-2.5">
-                <p className="text-xs font-semibold text-[#e6f7ff] uppercase tracking-wider">
+                <p className="text-xs font-medium text-[#e6f7ff] uppercase tracking-wider">
                   Target Resource & Scope
                 </p>
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">Entity Classification:</span>
-                    <span className="font-semibold capitalize text-white">{inspectRecord.targetType || 'Platform System'}</span>
+                    <span className="font-medium capitalize text-white">{inspectRecord.targetType || 'Platform System'}</span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">Resource Reference:</span>
-                    <span className="font-semibold text-white">{inspectRecord.targetId || 'Root Console'}</span>
+                    <span className="font-medium text-white">{inspectRecord.targetId || 'Root Console'}</span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-slate-800">
                     <span className="text-slate-400">System Lifecycle:</span>
-                    <span className="font-semibold text-emerald-400 capitalize">{inspectRecord.status || 'Active'}</span>
+                    <span className="font-medium text-emerald-400 capitalize">{inspectRecord.status || 'Active'}</span>
                   </div>
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-400">Ledger Identifier:</span>
+                    <span className="text-slate-400">Activity ID:</span>
                     <span className="font-mono text-slate-400">{inspectRecord.id.slice(0, 16)}...</span>
                   </div>
                 </div>
@@ -779,7 +779,7 @@ export const AuditLogsSection: React.FC = () => {
 
             <div className="bg-[#121c30] rounded-2xl p-4 border border-slate-800/80 space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-[#e6f7ff] uppercase tracking-wider">
+                <p className="text-xs font-medium text-[#e6f7ff] uppercase tracking-wider">
                   State Modifications & Recorded Attributes
                 </p>
                 <span className="text-[11px] text-slate-400 font-medium">Immutable Snapshot</span>
@@ -810,7 +810,7 @@ export const AuditLogsSection: React.FC = () => {
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-[#162137]/40 border border-slate-800 text-center text-slate-400">
-                  <p className="font-medium text-xs">No state payload modifications recorded.</p>
+                  <p className="font-medium text-xs">No changes recorded.</p>
                   <p className="text-[11px] text-slate-500 mt-0.5">This event logged an authenticated access or navigation action.</p>
                 </div>
               )}

@@ -92,7 +92,7 @@ export function DriverJobsTab({
       <div className="flex items-start justify-between gap-4 pt-2">
         <div className="space-y-1">
           <span className="text-[11px] font-medium text-slate-400 uppercase tracking-widest block">
-            DISPATCH BOARD
+            DELIVERY REQUESTS
           </span>
           <h1 className="text-2xl sm:text-3xl font-medium text-slate-900 tracking-tight">
             Jobs
@@ -130,7 +130,7 @@ export function DriverJobsTab({
               No unassigned orders
             </h3>
             <p className="text-xs text-slate-400 font-medium max-w-xs mx-auto">
-              Stay online and refresh when dispatch adds a buyer order.
+              Stay online to receive available delivery requests.
             </p>
           </div>
         ) : (

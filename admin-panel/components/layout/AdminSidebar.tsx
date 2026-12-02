@@ -52,6 +52,7 @@ interface AdminSidebarProps {
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   isWsConnected: boolean;
+  adminName?: string;
   onLogout?: () => void;
 }
 
@@ -71,46 +72,46 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    group: 'EXECUTIVE INTELLIGENCE',
+    group: 'OVERVIEW',
     items: [
       { id: 'overview', slug: 'overview', href: '/overview', label: 'Platform Overview', icon: FaChartPie },
       { id: 'reports', slug: 'reports', href: '/reports', label: 'Reports & Analytics', icon: FaChartLine }
     ]
   },
   {
-    group: 'COMMERCE OPERATIONS',
+    group: 'ORDERS & CUSTOMERS',
     items: [
-      { id: 'orders', slug: 'orders', href: '/orders', label: 'Orders & Fulfillment', icon: FaBoxesStacked },
-      { id: 'merchants', slug: 'merchants', href: '/merchants', label: 'Merchants & KYC', icon: FaStore },
+      { id: 'orders', slug: 'orders', href: '/orders', label: 'Orders', icon: FaBoxesStacked },
+      { id: 'merchants', slug: 'merchants', href: '/merchants', label: 'Stores', icon: FaStore },
       { id: 'verifications', slug: 'verifications', href: '/verifications', label: 'Vendor & Driver Approvals', icon: FaStore },
-      { id: 'boq', slug: 'boq', href: '/boq', label: 'BOQ Bulk Quotes', icon: FaFileContract },
+      { id: 'boq', slug: 'boq', href: '/boq', label: 'Material Quotes', icon: FaFileContract },
       { id: 'finance', slug: 'finance', href: '/finance', label: 'Payments & Refunds', icon: FaIndianRupeeSign },
       { id: 'disputes', slug: 'disputes', href: '/disputes', label: 'Disputes & Support', icon: FaTriangleExclamation }
     ]
   },
   {
-    group: 'CATALOG & PRICING',
+    group: 'PRODUCTS & PRICING',
     items: [
       { id: 'categories', slug: 'categories', href: '/categories', label: 'Material Categories', icon: FaLayerGroup },
       { id: 'products', slug: 'products', href: '/products', label: 'Products & Inventory', icon: FaBoxOpen },
-      { id: 'commodity_rates', slug: 'commodity-rates', href: '/commodity-rates', label: 'Spot Commodity Index', icon: FaCoins },
+      { id: 'commodity_rates', slug: 'commodity-rates', href: '/commodity-rates', label: 'Material Rates', icon: FaCoins },
       { id: 'deals', slug: 'deals', href: '/deals', label: 'Promotions & Deals', icon: FaTags }
     ]
   },
   {
-    group: 'LOGISTICS & FLEET',
+    group: 'DELIVERIES',
     items: [
-      { id: 'drivers', slug: 'drivers', href: '/drivers', label: 'Driver Fleet', icon: FaTruckFast },
-      { id: 'dispatch', slug: 'dispatch', href: '/dispatch', label: 'Live Trip Dispatch', icon: FaRoute }
+      { id: 'drivers', slug: 'drivers', href: '/drivers', label: 'Drivers', icon: FaTruckFast },
+      { id: 'dispatch', slug: 'dispatch', href: '/dispatch', label: 'Deliveries', icon: FaRoute }
     ]
   },
   {
-    group: 'GOVERNANCE & SETTINGS',
+    group: 'ACCOUNTS & SETTINGS',
     items: [
       { id: 'buyers', slug: 'buyers', href: '/buyers', label: 'Contractor Accounts', icon: FaUsers },
-      { id: 'audit_logs', slug: 'audit-logs', href: '/audit-logs', label: 'Security Audit Trail', icon: FaShieldHalved },
-      { id: 'notifications', slug: 'notifications', href: '/notifications', label: 'Notification Templates', icon: FaEnvelopeOpenText },
-      { id: 'settings', slug: 'settings', href: '/settings', label: 'Platform Settings', icon: FaSliders }
+      { id: 'audit_logs', slug: 'audit-logs', href: '/audit-logs', label: 'Activity History', icon: FaShieldHalved },
+      { id: 'notifications', slug: 'notifications', href: '/notifications', label: 'Messages', icon: FaEnvelopeOpenText },
+      { id: 'settings', slug: 'settings', href: '/settings', label: 'Settings', icon: FaSliders }
     ]
   }
 ];
@@ -121,6 +122,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   isOpenMobile,
   onCloseMobile,
   isWsConnected,
+  adminName = '',
   onLogout
 }) => {
   const pathname = usePathname();
@@ -217,13 +219,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
                   {isWsConnected ? 'Platform Live' : 'Connecting...'}
                 </span>
               </div>
-              <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-white/10 text-slate-300 uppercase">
-                25 KM Node
-              </span>
             </div>
 
             <p className="text-[11px] text-slate-300 font-normal leading-relaxed">
-              Real-time telemetry, multi-vendor dispatch & wholesale order flow active
+              {isWsConnected ? 'Updates are connected.' : 'Reconnecting to updates.'}
             </p>
           </div>
         </div>
@@ -290,20 +289,16 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
         <div className="shrink-0 p-5 xl:p-6 pt-3 border-t border-slate-100 bg-white space-y-3">
           <div className="flex items-center gap-3 p-2 bg-slate-50 rounded-2xl">
             <div className="w-10 h-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center font-medium text-sm shrink-0">
-              A
+              {(adminName.trim().charAt(0) || 'A').toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-medium text-slate-900 truncate block">
-                  Operations Director
+                  {adminName || 'Admin'}
                 </span>
-                <FaShieldHalved className="h-3 w-3 text-emerald-600 shrink-0" />
               </div>
               <div className="flex items-center gap-1 text-[11px] text-slate-500 font-normal">
-                <FaStar className="h-3 w-3 text-amber-500" />
-                <span>Superadmin</span>
-                <span className="text-slate-300">·</span>
-                <span className="truncate">Root Console</span>
+                <span>Administrator</span>
               </div>
             </div>
           </div>
@@ -311,7 +306,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           {onLogout && (
             <button
               onClick={onLogout}
-              className="w-full py-2.5 px-3 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs border border-slate-200 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-3 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-medium rounded-xl flex items-center justify-center gap-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 cursor-pointer"
             >
               <FaRightFromBracket className="h-3.5 w-3.5 text-rose-600" />
               <span>Sign Out</span>

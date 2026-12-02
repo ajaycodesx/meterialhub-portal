@@ -33,13 +33,8 @@ const STATUS_OPTIONS: SelectOption[] = [
 ];
 
 const CHANGE_STATUS_OPTIONS: SelectOption[] = [
-  { label: 'Pending', value: 'pending' },
-  { label: 'Confirmed', value: 'confirmed' },
   { label: 'Packing', value: 'packing' },
-  { label: 'Out for Delivery', value: 'out_for_delivery' },
-  { label: 'Delivered', value: 'delivered' },
   { label: 'Cancelled', value: 'cancelled' },
-  { label: 'Refunded', value: 'refunded' }
 ];
 
 export const OrdersSection: React.FC = () => {
@@ -189,12 +184,12 @@ export const OrdersSection: React.FC = () => {
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
         <form onSubmit={handleSearch} className="w-full md:w-96 flex items-center gap-2">
           <Input
-            placeholder="Search by Order ID, invoice, site address..."
+            placeholder="Search by order ID, reference, site address..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             icon={<FaMagnifyingGlass />}
           />
-          <Button type="submit" size="sm" variant="secondary">
+          <Button type="submit" size="lg" variant="secondary">
             Search
           </Button>
         </form>
@@ -361,8 +356,8 @@ export const OrdersSection: React.FC = () => {
           <div className="space-y-5 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-200">
               <div>
-                <p className="text-[11px] text-slate-500 font-medium">Invoice Number</p>
-                <p className="font-medium text-slate-900">{selectedOrder.invoiceNumber || 'MH-INV-AUTO'}</p>
+                <p className="text-[11px] text-slate-500 font-medium">Order reference</p>
+                <p className="font-medium text-slate-900">{selectedOrder.invoiceNumber || '—'}</p>
               </div>
               <div>
                 <p className="text-[11px] text-slate-500 font-medium">Current Status</p>

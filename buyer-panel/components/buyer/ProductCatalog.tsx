@@ -16,8 +16,11 @@ FaBuilding,
 FaBoxesStacked,
 FaCheck
 } from 'react-icons/fa6';
-import { HardwareMerchant, Product, CartItem } from '../../types/buyer';
+import { HardwareMerchant, Product } from '../../types/buyer';
 import { getMediaUrl } from '../../lib/api';
+import { cartQuantityLimit, unitPrice } from '../../lib/pricing';
+import { PromotionPrice } from './PromotionPrice';
+import { QuantityInput } from './QuantityInput';
 import { Button } from '../ui/Button';
 import { Select, SelectOption } from '../ui/Select';
 import { useAppContext } from '../../context/AppContext';
@@ -27,18 +30,22 @@ import { FaXmark } from 'react-icons/fa6';
 interface ProductCatalogProps {
   merchant: HardwareMerchant;
   products: Product[];
+  initialCategory?: string;
+  categoryTitles: Record<string, string>;
   onBack: () => void;
-  onProceedToCheckout: (cart: CartItem[]) => void;
+  onProceedToCart: () => void;
 }
 
 export const ProductCatalog: React.FC<ProductCatalogProps> = ({
   merchant,
   products,
+  initialCategory = 'all',
+  categoryTitles,
   onBack,
-  onProceedToCheckout
+  onProceedToCart
 }) => {
-  const { showToast } = useAppContext();
-  const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('all');
+  const { addToCart, cartMerchant, currentCart, handleUpdateCartQty, handleRemoveCartItem } = useAppContext();
+  const [selectedCategoryTab, setSelectedCategoryTab] = useState(initialCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [quoteSent, setQuoteSent] = useState(false);
   
@@ -46,28 +53,15 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
   const [selectedGrade, setSelectedGrade] = useState<string>('all');
   const [selectedGauge, setSelectedGauge] = useState<string>('all');
 
-  const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
-
-  const merchantProducts = useMemo(() => {
-    if (!merchant) return products;
-    const storeProducts = products.filter((p) => p.merchantId === merchant.id);
-    if (storeProducts.length > 0) return storeProducts;
-
-    const merchantCats = (merchant.mainCategory || '').toLowerCase();
-    return products.filter((p) => {
-      const cat = (p.category || '').toLowerCase();
-      return (
-        merchantCats.includes(cat) ||
-        (cat === 'steel' && merchantCats.includes('steel')) ||
-        (cat === 'cement' && merchantCats.includes('cement')) ||
-        (cat === 'pvc' && merchantCats.includes('pvc')) ||
-        (cat === 'paints' && merchantCats.includes('paint')) ||
-        (cat === 'electricals' && merchantCats.includes('electrical')) ||
-        cat === 'tools' ||
-        cat.includes('hardware')
-      );
-    });
-  }, [products, merchant]);
+  const merchantProducts = useMemo(
+    () => products.filter(product => product.merchantId === merchant.id),
+    [products, merchant.id],
+  );
+  const productsById = new Map(merchantProducts.map(product => [product.id, product]));
+  const cartItems = cartMerchant?.id === merchant.id
+    ? currentCart.map(item => ({ ...item, product: productsById.get(item.product.id) ?? item.product }))
+    : [];
+  const cartQuantities = new Map(cartItems.map(item => [item.product.id, item.quantity]));
 
   const categoryTabs = useMemo(() => {
     const categories = Array.from(new Set(merchantProducts.map((p) => p.category)));
@@ -124,52 +118,25 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
   }, [merchantProducts, selectedCategoryTab, searchQuery, selectedBrand, selectedGrade, selectedGauge]);
 
   const handleIncrement = (product: Product) => {
-    const currentQty = cartQuantities[product.id] || 0;
-    if (currentQty === 0) {
-      setCartQuantities((prev) => ({ ...prev, [product.id]: product.moq }));
-      showToast(`Added ${product.moq} ${product.unit}s of ${product.title} to order cart`);
-    } else {
-      setCartQuantities((prev) => ({ ...prev, [product.id]: currentQty + 1 }));
-    }
+    addToCart(product, cartQuantities.has(product.id) ? 1 : product.moq, merchant);
   };
 
   const handleDecrement = (product: Product) => {
-    const currentQty = cartQuantities[product.id] || 0;
-    if (currentQty <= product.moq) {
-      const updated = { ...cartQuantities };
-      delete updated[product.id];
-      setCartQuantities(updated);
-    } else {
-      setCartQuantities((prev) => ({ ...prev, [product.id]: currentQty - 1 }));
-    }
+    const quantity = cartQuantities.get(product.id) ?? 0;
+    if (quantity <= product.moq) handleRemoveCartItem(product.id);
+    else handleUpdateCartQty(product.id, quantity - 1);
   };
 
   const handleQtyChange = (product: Product, val: number) => {
-    if (isNaN(val) || val <= 0) {
-      const updated = { ...cartQuantities };
-      delete updated[product.id];
-      setCartQuantities(updated);
-    } else {
-      setCartQuantities((prev) => ({ ...prev, [product.id]: Math.max(product.moq, val) }));
-    }
+    if (!Number.isInteger(val)) return;
+    handleUpdateCartQty(product.id, Math.min(cartQuantityLimit(product), Math.max(product.moq, val)), product);
   };
 
-  const cartItems: CartItem[] = useMemo(() => {
-    return Object.entries(cartQuantities).map(([productId, qty]) => {
-      const product = products.find((p) => p.id === productId)!;
-      return { product, quantity: qty };
-    });
-  }, [cartQuantities, products]);
-
-  const totalWeightKg = useMemo(() => {
-    return cartItems.reduce((acc, item) => acc + (item.product.weightKg * item.quantity), 0);
-  }, [cartItems]);
+  const totalWeightKg = cartItems.reduce((acc, item) => acc + item.product.weightKg * item.quantity, 0);
 
   const totalWeightTons = totalWeightKg / 1000;
 
-  const totalPrice = useMemo(() => {
-    return cartItems.reduce((acc, item) => acc + (item.product.price * item.quantity), 0);
-  }, [cartItems]);
+  const totalPrice = cartItems.reduce((acc, item) => acc + unitPrice(item.product, item.quantity) * item.quantity, 0);
 
   const vehicleRecommendation = useMemo(() => {
     if (totalWeightTons === 0) return { name: 'No Items Added', capacity: '0 Tons', limit: 1.5 };
@@ -180,6 +147,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
   }, [totalWeightTons]);
 
   const getCategoryLabel = (cat: string) => {
+    if (categoryTitles[cat]) return categoryTitles[cat];
     switch (cat.toLowerCase()) {
       case 'all': return 'All Items';
       case 'cement': return 'Cement & Bags';
@@ -204,7 +172,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
         badge={(
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
             <FaShieldHalved className="h-3 w-3 text-emerald-600" />
-            <span>Verified Direct Depot Stockist</span>
+            <span>Building Material Store</span>
           </span>
         )}
         title={`Explore ${merchant.name} Materials`}
@@ -219,7 +187,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
             <span>Managed by <strong className="font-medium text-slate-800">{merchant.ownerName}</strong></span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
-            <span>Factory Brands: {merchant.brands.join(', ')}</span>
+            <span>Brands: {merchant.brands.join(', ')}</span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
             <span className="text-emerald-700 font-medium">★ {merchant.rating} ({merchant.reviewsCount} reviews)</span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
@@ -437,7 +405,8 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 gsap-stagger-group">
                   {filteredProducts.map((product) => {
-                    const qty = cartQuantities[product.id] || 0;
+                    const qty = cartQuantities.get(product.id) ?? 0;
+                    const limit = cartQuantityLimit(product);
                     const isAdded = qty > 0;
 
                     return (
@@ -491,31 +460,38 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
                           </div>
                         </div>
 
-                        <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                          <div>
+                        <div className="mt-3 pt-3 border-t border-slate-100 grid gap-3">
+                          <div className="min-h-[3.25rem]">
                             <div className="text-[8px] text-slate-400 font-medium uppercase tracking-wider leading-none mb-0.5">Wholesale Price</div>
                             <div className="text-xs sm:text-sm font-medium text-slate-900">
                               ₹{product.price.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal">/ {product.unit}</span>
                             </div>
+                            <PromotionPrice product={product} />
                           </div>
 
                           {isAdded ? (
-                            <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl p-1 h-9">
+                            <div className="grid w-full grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-1.5">
                               <button
+                                type="button"
+                                aria-label={`Decrease quantity for ${product.title}`}
                                 onClick={() => handleDecrement(product)}
-                                className="h-7 w-7 rounded-lg bg-white hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                                className="h-11 w-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
                               >
                                 <FaMinus className="h-2.5 w-2.5" />
                               </button>
-                              <input
-                                type="number"
+                              <QuantityInput
+                                aria-label={`Quantity for ${product.title}`}
+                                min={product.moq}
+                                max={limit}
                                 value={qty}
-                                onChange={(e) => handleQtyChange(product, parseInt(e.target.value))}
-                                className="w-8 text-center font-medium text-xs bg-transparent focus:outline-none text-slate-900"
+                                onCommit={(value) => handleQtyChange(product, value)}
                               />
                               <button
+                                type="button"
+                                aria-label={`Increase quantity for ${product.title}`}
                                 onClick={() => handleIncrement(product)}
-                                className="h-7 w-7 rounded-lg bg-white hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                                disabled={qty >= limit}
+                                className="h-11 w-11 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <FaPlus className="h-2.5 w-2.5" />
                               </button>
@@ -523,9 +499,10 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
                           ) : (
                             <Button
                               variant="primary"
-                              size="sm"
+                              size="md"
                               onClick={() => handleIncrement(product)}
-                              className="px-3 py-1.5 text-xs"
+                              disabled={limit < product.moq}
+                              className="w-full h-11 px-3 text-xs"
                             >
                               Add to Cart
                             </Button>
@@ -585,7 +562,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => onProceedToCheckout(cartItems)}
+                onClick={onProceedToCart}
                 icon={<FaArrowRight className="h-3 w-3 sm:h-3.5 sm:w-3.5" />}
                 className="px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl text-xs font-medium shrink-0"
               >

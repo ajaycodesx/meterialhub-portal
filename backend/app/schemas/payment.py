@@ -1,6 +1,6 @@
 """Payment schemas for MaterialHub."""
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -11,7 +11,7 @@ class PaymentOrderRequest(BaseModel):
     derived from the stored order total on the server.
     """
     order_id: str = Field(..., description="MaterialHub order ID")
-    currency: str = Field(default="INR", description="Currency code")
+    currency: Literal["INR"] = "INR"
     receipt: Optional[str] = Field(None, description="Optional receipt identifier")
     context: Optional[Dict[str, Any]] = Field(None, description="Optional metadata context")
 
@@ -47,7 +47,7 @@ class PaymentVerificationResponse(BaseModel):
 class RefundRequest(BaseModel):
     """Request to process a refund."""
     payment_id: str = Field(..., description="Razorpay payment ID to refund")
-    amount: Optional[float] = Field(None, description="Amount to refund in smallest currency unit (None for full refund)")
+    amount: Optional[int] = Field(None, gt=0, description="Refund amount in paise (omit to refund the remaining balance)")
     context: Optional[Dict[str, Any]] = Field(None, description="Optional refund context")
 
 

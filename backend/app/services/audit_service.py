@@ -32,7 +32,9 @@ class AuditService:
         context: Optional[Dict[str, Any]] = None,
         status: str = "success",
         error_message: Optional[str] = None,
-        request: Optional[Request] = None
+        request: Optional[Request] = None,
+        *,
+        commit: bool = True,
     ) -> AuditLog:
         """Log an auditable action.
 
@@ -79,7 +81,8 @@ context: Additional context
         )
 
         db.add(audit_log)
-        await db.commit()
+        if commit:
+            await db.commit()
 
         logger.info(
             f"Audit log: action={action.value}, actor_id={actor_id}, "
@@ -121,7 +124,9 @@ context: Additional context
         user: User,
         order_id: str,
         order_data: Dict[str, Any],
-        request: Optional[Request] = None
+        request: Optional[Request] = None,
+        *,
+        commit: bool = True,
     ) -> AuditLog:
         """Log order creation action.
 
@@ -144,7 +149,8 @@ context: Additional context
             target_id=order_id,
             changes={"order_data": order_data},
 context={"merchant_id": order_data.get("merchantId")},
-            request=request
+            request=request,
+            commit=commit,
         )
 
     async def log_payment_verified(

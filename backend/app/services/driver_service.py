@@ -1,12 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import case, desc, func, select, update
 from app.models.delivery import DeliveryTrip, TripStatus
+from app.models.dispatch import DispatchOffer
 from app.models.order import Order, OrderStatus
-from app.models.user import User
+from app.services.buyer_notifications import record_order_update
+from app.models.payment import PaymentRefund
+from app.models.user import User, UserRole
 from app.services import dispatch_service
+from app.services.cash_reconciliation import COD_PAYMENT_MODE, cash_summary, cash_totals
 from app.schemas.driver import (
     DriverFeedCompositeResponse,
     DriverProfileResponse,
@@ -66,14 +70,27 @@ class DriverService:
             )
         )).scalars().first()
 
-        all_trips = (await db.execute(
-            select(DeliveryTrip).where(DeliveryTrip.driver_id == driver_id)
-        )).scalars().all()
-        completed = [t for t in all_trips if t.status == TripStatus.UNLOADED_COMPLETED]
-        today_earnings = sum(t.trip_fare + t.tip_amount for t in completed)
+        india_time = timezone(timedelta(hours=5, minutes=30))
+        now = datetime.now(india_time)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = day_start - timedelta(days=day_start.weekday())
+        today = DeliveryTrip.completed_at >= day_start.astimezone(timezone.utc)
+        fare = func.coalesce(DeliveryTrip.trip_fare, 0) + func.coalesce(DeliveryTrip.tip_amount, 0)
+        earnings = (await db.execute(select(
+            func.coalesce(func.sum(case((today, fare), else_=0)), 0).label("today_total"),
+            func.count(case((today, 1))).label("today_count"),
+            func.coalesce(func.sum(fare), 0).label("week_total"),
+            func.count().label("week_count"),
+        ).where(
+            DeliveryTrip.driver_id == driver_id, DeliveryTrip.status == TripStatus.UNLOADED_COMPLETED,
+            DeliveryTrip.completed_at >= week_start.astimezone(timezone.utc),
+            DeliveryTrip.completed_at <= now.astimezone(timezone.utc),
+        ))).one()
 
         active_trip_dict = None
         if active_trip_obj:
+            order = await db.get(Order, active_trip_obj.order_id)
+            cash = cash_summary(order, await cash_totals(db, order.id)) if order and order.payment_mode == COD_PAYMENT_MODE else None
             active_trip_dict = {
                 "tripId": active_trip_obj.id,
                 "orderId": active_trip_obj.order_id,
@@ -82,6 +99,7 @@ class DriverService:
                 "dropAddress": active_trip_obj.drop_address,
                 "vehicleType": active_trip_obj.vehicle_type,
                 "tripFare": active_trip_obj.trip_fare,
+                "cash": cash,
             }
 
         offers = await dispatch_service.get_driver_offers(db, driver_id)
@@ -92,13 +110,13 @@ class DriverService:
             vehicleType=driver.vehicle_type,
             vehicleRegNumber=driver.vehicle_reg_number,
             isOnline=bool(driver.is_online),
-            todayEarnings=round(today_earnings, 2),
-            todayTripsCount=len(completed),
+            todayEarnings=round(earnings.today_total, 2),
+            todayTripsCount=earnings.today_count,
             activeTrip=active_trip_dict,
             availableTrips=offers,
             weeklyPayoutSummary={
-                "weekTotal": round(today_earnings, 2),
-                "completedTrips": len(completed),
+                "weekTotal": round(earnings.week_total, 2),
+                "completedTrips": earnings.week_count,
             }
         )
 
@@ -166,12 +184,21 @@ class DriverService:
         db: AsyncSession,
         driver_id: str
     ) -> Dict[str, Any]:
-        driver = (await db.execute(select(User).where(User.id == driver_id))).scalars().first()
+        driver = (await db.execute(select(User).where(User.id == driver_id).with_for_update())).scalars().first()
         if driver is None:
             raise HTTPException(status_code=404, detail="Driver not found")
         if not driver.is_verified:
             raise HTTPException(status_code=403, detail="Driver account is pending admin verification")
+        if driver.is_online and await db.scalar(select(DeliveryTrip.id).where(
+            DeliveryTrip.driver_id == driver_id,
+            DeliveryTrip.status.in_(dispatch_service.ACTIVE_TRIP_STATUSES),
+        ).limit(1)):
+            raise HTTPException(status_code=409, detail="Complete your active delivery before going offline")
         driver.is_online = not bool(driver.is_online)
+        if not driver.is_online:
+            await db.execute(update(DispatchOffer).where(
+                DispatchOffer.driver_id == driver_id, DispatchOffer.status == "offered",
+            ).values(status="expired", responded_at=datetime.now(timezone.utc)))
         await db.commit()
         return {"driverId": driver_id, "isOnline": bool(driver.is_online)}
 
@@ -241,7 +268,8 @@ class DriverService:
 
         from app.core.websocket import manager, EventType
         try:
-            await manager.broadcast({
+            admins = await db.scalars(select(User.id).where(User.role == UserRole.ADMIN, User.is_active.is_(True)))
+            event = {
                 "event": EventType.SYSTEM_ALERT,
                 "data": {
                     "alertType": "DRIVER_EXCEPTION",
@@ -251,7 +279,9 @@ class DriverService:
                     "exceptionType": req.exceptionType,
                     "description": req.description
                 }
-            })
+            }
+            for admin_id in admins:
+                await manager.send_personal_message(event, admin_id)
         except Exception:
             pass
 
@@ -294,7 +324,7 @@ class DriverService:
             active_trip.current_gps = gps_data
         await db.commit()
 
-        if active_trip:
+        if active_trip and driver.is_active and driver.is_verified and driver.is_online:
             # Live position goes only to the buyer whose order this trip serves.
             from app.core.websocket import manager, EventType
             order = (await db.execute(select(Order).where(Order.id == active_trip.order_id))).scalars().first()
@@ -330,64 +360,54 @@ class DriverService:
         if not trip:
             return False
 
-        order_res = await db.execute(select(Order).where(Order.id == trip.order_id))
-        order = order_res.scalars().first()
+        await db.execute(update(Order).where(Order.id == trip.order_id).values(id=Order.id))
+        order = await db.get(Order, trip.order_id, populate_existing=True)
+        await db.refresh(trip)
 
         # Trips are only given to a driver through an accepted dispatch offer.
         if trip.driver_id != driver_id:
             return False
 
+        if not order or order.status not in DISPATCHABLE_ORDER_STATUSES or trip.status not in TRIP_PROGRESSION:
+            raise HTTPException(status_code=409, detail="This trip is closed")
+        pending_refund = await db.scalar(select(PaymentRefund.id).where(
+            PaymentRefund.order_id == order.id, PaymentRefund.status.in_(("submitting", "pending")),
+        ).limit(1))
+        if pending_refund:
+            raise HTTPException(status_code=409, detail="Operations is resolving a refund for this order")
+
         current_index = TRIP_PROGRESSION.index(trip.status)
         requested_index = TRIP_PROGRESSION.index(req.status)
-        if requested_index <= current_index:
+        if requested_index != current_index + 1:
             raise HTTPException(
                 status_code=400,
                 detail=f"Trip cannot move from {trip.status.value} to {req.status.value}"
             )
 
+        if req.status == TripStatus.LOADED:
+            if order.status != OrderStatus.PACKING:
+                raise HTTPException(status_code=409, detail="The depot needs to mark the materials ready before pickup")
+        if req.status in (TripStatus.LOADED, TripStatus.IN_TRANSIT, TripStatus.ARRIVED_AT_SITE):
+            order.status = OrderStatus.OUT_FOR_DELIVERY
         trip.status = req.status
-        if req.currentLat and req.currentLng:
-            trip.current_gps = {"lat": req.currentLat, "lng": req.currentLng}
-        if req.status == TripStatus.UNLOADED_COMPLETED:
-            trip.completed_at = datetime.now(timezone.utc)
-
-        order_res = await db.execute(select(Order).where(Order.id == trip.order_id))
-        order = order_res.scalars().first()
-        if order:
-            if req.status in [TripStatus.ACCEPTED, TripStatus.ARRIVED_AT_STORE, TripStatus.LOADED]:
-                order.status = OrderStatus.PACKING
-            elif req.status in [TripStatus.IN_TRANSIT, TripStatus.ARRIVED_AT_SITE]:
-                order.status = OrderStatus.OUT_FOR_DELIVERY
-            elif req.status == TripStatus.UNLOADED_COMPLETED:
-                order.status = OrderStatus.DELIVERED
-
-            from app.core.websocket import manager, EventType
-            status_val = order.status.value if hasattr(order.status, "value") else str(order.status)
-            trip_status_val = trip.status.value if hasattr(trip.status, "value") else str(trip.status)
-            try:
-                await manager.send_personal_message({
-                    "event": EventType.ORDER_STATUS_UPDATE,
-                    "data": {
-                        "orderId": order.id,
-                        "orderStatus": status_val,
-                        "tripId": trip.id,
-                        "tripStatus": trip_status_val,
-                        "gps": trip.current_gps,
-                        "timestamp": datetime.now(timezone.utc).isoformat()
-                    }
-                }, order.user_id)
-                if trip.driver_id:
-                    await manager.send_personal_message({
-                        "event": EventType.TRIP_STATUS_UPDATE,
-                        "data": {
-                            "tripId": trip.id,
-                            "tripStatus": trip_status_val,
-                            "orderId": order.id,
-                            "timestamp": datetime.now(timezone.utc).isoformat()
-                        }
-                    }, trip.driver_id)
-            except Exception:
-                pass
-
+        if req.status == TripStatus.IN_TRANSIT:
+            record_order_update(db, order, 'in_transit')
+        elif req.status == TripStatus.ARRIVED_AT_SITE:
+            record_order_update(db, order, 'arrived')
+        if req.currentLat is not None and req.currentLng is not None:
+            trip.current_gps = {"lat": req.currentLat, "lng": req.currentLng, "timestamp": datetime.now(timezone.utc).isoformat()}
         await db.commit()
+
+        from app.core.websocket import manager, EventType
+        event_data = {
+            "orderId": order.id, "orderStatus": order.status.value, "tripId": trip.id,
+            "tripStatus": trip.status.value, "gps": trip.current_gps, "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            await manager.send_personal_message({"event": EventType.ORDER_STATUS_UPDATE, "data": event_data}, order.user_id)
+            await manager.send_personal_message({"event": EventType.TRIP_STATUS_UPDATE, "data": {
+                "orderId": order.id, "tripId": trip.id, "tripStatus": trip.status.value, "timestamp": event_data["timestamp"],
+            }}, driver_id)
+        except Exception:
+            pass
         return True

@@ -24,7 +24,11 @@ async def test_driver_full_suite(
     assert "vehicleRegNumber" in profile_data
 
     res_toggle = await async_client.post(f"{settings.API_V1_STR}/driver/toggle-online", headers=headers)
-    assert res_toggle.status_code == 200
+    if feed_data["isOnline"] and feed_data["activeTrip"]:
+        assert res_toggle.status_code == 409
+    else:
+        assert res_toggle.status_code == 200
+        assert res_toggle.json()["data"]["isOnline"] is not feed_data["isOnline"]
 
     res_history = await async_client.get(f"{settings.API_V1_STR}/driver/trips/history", headers=headers)
     assert res_history.status_code == 200

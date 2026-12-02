@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import Link from 'next/link';
 import {
   FaMagnifyingGlass,
   FaPlus,
@@ -21,6 +22,10 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Select, SelectOption } from '../ui/Select';
+import { ProductTaxSettings } from './ProductTaxSettings';
+import { ProductPriceHistory } from './ProductPriceHistory';
+import { ProductStockHistory } from './ProductStockHistory';
+import { PromotionHistory } from './PromotionHistory';
 
 export const ProductsSection: React.FC = () => {
   const [products, setProducts] = useState<any[]>([]);
@@ -29,6 +34,7 @@ export const ProductsSection: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [categories, setCategories] = useState<any[]>([]);
+  const [merchants, setMerchants] = useState<any[]>([]);
   const [search, setSearch] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -43,6 +49,7 @@ export const ProductsSection: React.FC = () => {
     title: '',
     category: 'cement',
     brand: '',
+    merchant_id: '',
     price: 380,
     unit: 'Bag (50kg)',
     moq: 10,
@@ -79,6 +86,15 @@ export const ProductsSection: React.FC = () => {
     }
   }
 
+  async function fetchMerchants() {
+    try {
+      const res = await adminApi.getMerchants({ limit: 100 });
+      setMerchants(res?.merchants || []);
+    } catch {
+      setMerchants([]);
+    }
+  }
+
   async function fetchProducts() {
     setLoading(true);
     setError(null);
@@ -101,11 +117,23 @@ export const ProductsSection: React.FC = () => {
 
   useEffect(() => {
     fetchCategories();
+    fetchMerchants();
   }, []);
 
   useEffect(() => {
     fetchProducts();
   }, [categoryFilter, statusFilter, page]);
+
+  const merchantSelectOptions = useMemo(() => {
+    const vendorOptions = (merchants || [])
+      .filter((m) => viewMode !== 'add' || m.id !== 'merchant_materialhub_direct')
+      .map((m) => ({
+        label: `${m.name} (${m.address || m.pincode || 'Address unavailable'})`,
+        value: m.id
+      }));
+
+    return vendorOptions;
+  }, [merchants, viewMode]);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -119,6 +147,7 @@ export const ProductsSection: React.FC = () => {
       title: '',
       category: defaultCategory,
       brand: '',
+      merchant_id: '',
       price: 380,
       unit: 'Bag (50kg)',
       moq: 10,
@@ -138,6 +167,7 @@ export const ProductsSection: React.FC = () => {
       title: prod.title,
       category: prod.category,
       brand: prod.brand,
+      merchant_id: prod.merchantId || '',
       price: prod.price,
       unit: prod.unit,
       moq: prod.moq,
@@ -183,11 +213,26 @@ export const ProductsSection: React.FC = () => {
     }
   }
 
+  function validateInventoryFields() {
+    if (!Number.isInteger(productForm.stock_qty) || productForm.stock_qty < 0 || productForm.stock_qty > 2_147_483_647) {
+      setError('Available stock must be a whole number between 0 and 2,147,483,647.'); return false;
+    }
+    if (!Number.isInteger(productForm.moq) || productForm.moq < 1 || productForm.moq > 10_000) {
+      setError('Minimum order quantity must be a whole number between 1 and 10,000.'); return false;
+    }
+    return true;
+  }
+
   async function handleCreateSubmit() {
     if (!productForm.title.trim()) {
       setError('Product title is required');
       return;
     }
+    if (!productForm.merchant_id) {
+      setError('Select a fulfillment merchant');
+      return;
+    }
+    if (!validateInventoryFields()) return;
 
     setSubmitting(true);
     try {
@@ -205,6 +250,7 @@ export const ProductsSection: React.FC = () => {
 
   async function handleEditSubmit() {
     if (!activeProductId) return;
+    if (!validateInventoryFields()) return;
     setSubmitting(true);
     try {
       await adminApi.updateProduct(activeProductId, productForm);
@@ -305,7 +351,7 @@ export const ProductsSection: React.FC = () => {
                 setStatusFilter('all');
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                 statusFilter === 'all'
                   ? 'bg-[#FF6500] text-white'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -319,7 +365,7 @@ export const ProductsSection: React.FC = () => {
                 setStatusFilter('pending');
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 statusFilter === 'pending'
                   ? 'bg-[#FF6500] text-white'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -328,7 +374,7 @@ export const ProductsSection: React.FC = () => {
               <span>Pending Vendor Requests</span>
               {pendingCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-lg text-[10px] font-semibold ${
+                  className={`px-1.5 py-0.2 rounded-lg text-[10px] font-medium ${
                     statusFilter === 'pending'
                       ? 'bg-white text-[#FF6500]'
                       : 'bg-amber-100 text-amber-800'
@@ -344,7 +390,7 @@ export const ProductsSection: React.FC = () => {
                 setStatusFilter('approved');
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                 statusFilter === 'approved'
                   ? 'bg-[#FF6500] text-white'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -358,7 +404,7 @@ export const ProductsSection: React.FC = () => {
                 setStatusFilter('rejected');
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
                 statusFilter === 'rejected'
                   ? 'bg-[#FF6500] text-white'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -371,12 +417,12 @@ export const ProductsSection: React.FC = () => {
           <div className="p-4 bg-white rounded-2xl shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
             <form onSubmit={handleSearch} className="w-full md:w-96 flex items-center gap-2">
               <Input
-                placeholder="Search material title, brand, SKU..."
+                placeholder="Search material name, brand or product ID..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 icon={<FaMagnifyingGlass />}
               />
-              <Button type="submit" size="sm" variant="secondary">
+              <Button type="submit" size="lg" variant="secondary">
                 Search
               </Button>
             </form>
@@ -409,8 +455,8 @@ export const ProductsSection: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-slate-50/60 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
-                    <th className="py-3 pl-4">Material SKU</th>
+                  <tr className="bg-slate-50/60 text-slate-500 font-medium uppercase tracking-wider text-[11px]">
+                    <th className="py-3 pl-4">Material</th>
                     <th className="py-3">Category & Brand</th>
                     <th className="py-3">Technical Specs</th>
                     <th className="py-3 text-right">Wholesale Rate</th>
@@ -451,10 +497,16 @@ export const ProductsSection: React.FC = () => {
                                 />
                               </div>
                               <div>
-                                <span className="font-semibold text-slate-900 block">{p.title}</span>
-                                <span className="text-[11px] text-slate-400 font-mono">
-                                  SKU: {(p.sku || p.id || '').slice(0, 10)}
-                                </span>
+                                <span className="font-medium text-slate-900 block">{p.title}</span>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <span className="text-[11px] text-slate-400 font-mono">
+                                    SKU: {(p.sku || p.id || '').slice(0, 10)}
+                                  </span>
+                                  <span className="h-2 w-px bg-slate-200 inline-block" />
+                                  <span className="text-[11px] text-[#FF6500] font-medium truncate max-w-[220px]">
+                                    {p.merchantName || 'MaterialHub Direct'}
+                                  </span>
+                                </div>
                               </div>
                             </div>
                           </td>
@@ -476,7 +528,7 @@ export const ProductsSection: React.FC = () => {
                           </td>
 
                           <td className="py-3 text-right">
-                            <span className="font-semibold text-slate-900">
+                            <span className="font-medium text-slate-900">
                               INR {(p.price || 0).toLocaleString('en-IN')}
                             </span>
                             <span className="text-[11px] text-slate-400 block font-medium">
@@ -486,26 +538,26 @@ export const ProductsSection: React.FC = () => {
 
                           <td className="py-3 text-center">
                             {isPending ? (
-                              <span className="inline-flex items-center text-[10px] font-semibold text-amber-600">
+                              <span className="inline-flex items-center text-[10px] font-medium text-amber-600">
                                 Pending Approval
                               </span>
                             ) : isApproved ? (
-                              <span className="inline-flex items-center text-[10px] font-semibold text-emerald-600">
+                              <span className="inline-flex items-center text-[10px] font-medium text-emerald-600">
                                 Live
                               </span>
                             ) : isRejected ? (
-                              <span className="inline-flex items-center text-[10px] font-semibold text-rose-600">
+                              <span className="inline-flex items-center text-[10px] font-medium text-rose-600">
                                 Rejected
                               </span>
                             ) : (
-                              <span className="inline-flex items-center text-[10px] font-semibold text-slate-600">
+                              <span className="inline-flex items-center text-[10px] font-medium text-slate-600">
                                 {p.status}
                               </span>
                             )}
                           </td>
 
                           <td className="py-3 text-right">
-                            <span className="font-semibold text-slate-900">{p.stockQty ?? 0}</span>
+                            <span className="font-medium text-slate-900">{p.stockQty ?? 0}</span>
                             <span className="text-[11px] text-slate-400 block font-medium">{p.unit}</span>
                           </td>
 
@@ -543,14 +595,22 @@ export const ProductsSection: React.FC = () => {
                                 <FaPen className="h-3 w-3" />
                               </Button>
 
-                              <Button
+                              {p.status === 'approved' && (
+                                <Link href={`/deals?sku=${encodeURIComponent(p.id)}`}
+                                  className="text-xs font-medium text-slate-700 hover:text-[#FF6500]">
+                                  Promote
+                                </Link>
+                              )}
+
+                              {p.status !== 'archived' && <Button
                                 size="sm"
                                 variant="outline"
                                 className="h-7 px-2 text-xs text-rose-600 hover:bg-rose-50 hover:border-rose-200"
                                 onClick={() => openDeleteModal(p)}
+                                aria-label="Archive SKU"
                               >
                                 <FaTrashCan className="h-3 w-3" />
-                              </Button>
+                              </Button>}
                             </div>
                           </td>
                         </tr>
@@ -574,7 +634,7 @@ export const ProductsSection: React.FC = () => {
                 >
                   Previous
                 </Button>
-                <span className="px-2 py-1 font-semibold text-slate-700">
+                <span className="px-2 py-1 font-medium text-slate-700">
                   Page {page} of {totalPages}
                 </span>
                 <Button
@@ -602,7 +662,7 @@ export const ProductsSection: React.FC = () => {
                 Back to Products
               </Button>
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-medium text-slate-900">
                   {viewMode === 'edit' ? 'Edit Material SKU' : 'Create Material SKU'}
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
@@ -637,9 +697,21 @@ export const ProductsSection: React.FC = () => {
               required
             />
 
+            <div>
+              <Select
+                label="Fulfillment Merchant / Wholesale Yard *"
+                labelClassName="text-xs font-medium text-slate-700 mb-1.5 block"
+                options={merchantSelectOptions}
+                value={productForm.merchant_id || ''}
+                placeholder="Select a store"
+                onChange={(val) => setProductForm({ ...productForm, merchant_id: String(val) })}
+                size="md"
+              />
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Material Category
                 </label>
                 <Select
@@ -677,6 +749,9 @@ export const ProductsSection: React.FC = () => {
               <Input
                 label="MOQ (Min Order Qty)"
                 type="number"
+                min={1}
+                max={10000}
+                step={1}
                 value={productForm.moq}
                 onChange={(e) => setProductForm({ ...productForm, moq: Number(e.target.value) })}
               />
@@ -707,15 +782,19 @@ export const ProductsSection: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Input
-                label="Stock Quantity"
+                label="Available Stock Quantity"
                 type="number"
+                min={0}
+                max={2147483647}
+                step={1}
+                helperText="Available stock excludes quantities reserved for open orders."
                 value={productForm.stock_qty}
                 onChange={(e) => setProductForm({ ...productForm, stock_qty: Number(e.target.value) })}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
                 Product Photo
               </label>
               <div className="flex items-start gap-4">
@@ -738,7 +817,7 @@ export const ProductsSection: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <label
                       htmlFor="admin-product-file-upload"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
                     >
                       {uploadingImage ? (
                         <FaSpinner className="h-3 w-3 animate-spin text-[#FF6500]" />
@@ -772,14 +851,18 @@ export const ProductsSection: React.FC = () => {
               </Button>
             </div>
           </div>
+          {viewMode === 'edit' && activeProductId && <ProductTaxSettings key={activeProductId} productId={activeProductId} />}
+          {viewMode === 'edit' && activeProductId && <ProductPriceHistory key={activeProductId} productId={activeProductId} />}
+          {viewMode === 'edit' && activeProductId && <ProductStockHistory key={activeProductId} productId={activeProductId} />}
+          {viewMode === 'edit' && activeProductId && <PromotionHistory key={activeProductId} productId={activeProductId} />}
         </div>
       )}
 
       <Modal
         isOpen={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
-        title="Delete Material SKU"
-        subtitle="Permanently remove SKU from catalog"
+        title="Archive Material"
+        subtitle="Remove this material from active listings"
         maxWidth="sm"
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
@@ -787,7 +870,7 @@ export const ProductsSection: React.FC = () => {
               Cancel
             </Button>
             <Button variant="danger" size="sm" isLoading={submitting} onClick={handleDeleteSubmit}>
-              Delete Product
+              Archive SKU
             </Button>
           </div>
         }
@@ -796,12 +879,12 @@ export const ProductsSection: React.FC = () => {
           <div className="p-3 bg-rose-50 rounded-2xl flex items-center gap-2 text-rose-800">
             <FaTriangleExclamation className="h-4 w-4 text-rose-600 shrink-0" />
             <p className="font-medium">
-              Are you sure you want to permanently delete{' '}
-              <span className="font-semibold">{selectedProduct?.title}</span>?
+              Archive{' '}
+              <span className="font-medium">{selectedProduct?.title}</span>?
             </p>
           </div>
           <p className="text-slate-500 font-medium">
-            This will immediately remove this SKU from the platform catalog and any buyer cart items.
+            Buyers can no longer order this SKU. Existing orders keep their material details.
           </p>
         </div>
       </Modal>
@@ -825,14 +908,14 @@ export const ProductsSection: React.FC = () => {
       >
         <div className="text-xs space-y-3">
           <div className="p-3 bg-amber-50 rounded-2xl text-amber-900 font-medium space-y-1">
-            <p className="font-semibold text-slate-900">{selectedProduct?.title}</p>
+            <p className="font-medium text-slate-900">{selectedProduct?.title}</p>
             <p className="text-[11px] text-slate-600">
               Brand: {selectedProduct?.brand} | Category: {selectedProduct?.category}
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
               Rejection Reason & Required Vendor Corrections
             </label>
             <textarea

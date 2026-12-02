@@ -1,10 +1,16 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Float, Integer, ForeignKey, DateTime
+from sqlalchemy import CheckConstraint, Column, String, Float, Integer, ForeignKey, DateTime
 from app.core.database import Base
 
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint('price >= 0.01 AND price <= 1000000000', name='ck_products_price_range'),
+        CheckConstraint('stock_qty IS NULL OR (stock_qty >= 0 AND stock_qty <= 2147483647 AND stock_qty = CAST(stock_qty AS INTEGER))', name='ck_products_stock_range'),
+        CheckConstraint('moq IS NULL OR (moq >= 1 AND moq <= 10000 AND moq = CAST(moq AS INTEGER))', name='ck_products_moq_range'),
+        CheckConstraint('weight_kg IS NULL OR (weight_kg > 0 AND weight_kg <= 1.7976931348623157e308)', name='ck_products_weight_range'),
+    )
 
     id = Column(String(50), primary_key=True, index=True)
     title = Column(String(200), nullable=False, index=True)

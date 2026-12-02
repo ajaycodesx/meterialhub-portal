@@ -6,6 +6,7 @@ uploads, and buyer-initiated refunds.
 """
 
 import pytest
+from datetime import datetime, timedelta, timezone
 from httpx import AsyncClient
 from app.core.config import settings
 
@@ -125,35 +126,31 @@ async def test_vendor_cannot_edit_another_merchants_products(async_client: Async
 
 
 async def test_vendor_deal_is_hidden_from_buyers_until_approved(async_client: AsyncClient):
-    material = "Pending Test Material XYZ"
+    expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
     proposed = await async_client.post(
         f"{API}/vendor/deals/propose",
         json={
-            "material": material,
-            "brand": "Test",
-            "image": "/images/hero_banner.png",
-            "originalRate": 100.0,
-            "dealRate": 90.0,
-            "unit": "bag",
+            "productId": "p7",
+            "dealRate": 400,
+            "minQuantity": 10,
+            "expiresAt": expires,
         },
         headers=auth("u_vendor_1"),
     )
     assert proposed.status_code == 200
 
     home = await async_client.get(f"{API}/buyer/home")
-    assert all(d["material"] != material for d in home.json()["data"]["trendingDeals"])
+    assert all(d["productId"] != "p7" for d in home.json()["data"]["trendingDeals"])
 
 
 async def test_vendor_deal_must_be_a_real_discount(async_client: AsyncClient):
     res = await async_client.post(
         f"{API}/vendor/deals/propose",
         json={
-            "material": "Fake Deal",
-            "brand": "Test",
-            "image": "/images/hero_banner.png",
-            "originalRate": 100.0,
-            "dealRate": 120.0,
-            "unit": "bag",
+            "productId": "p7",
+            "dealRate": 500,
+            "minQuantity": 10,
+            "expiresAt": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
         },
         headers=auth("u_vendor_1"),
     )

@@ -1,9 +1,10 @@
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from datetime import datetime, timezone
 from app.core.database import get_db
+from app.core.rate_limit import limiter
 from app.api.deps import get_current_user
 from app.models.user import User, UserRole
 from app.models.delivery import DeliveryTrip, TripStatus
@@ -12,6 +13,12 @@ from app.services.driver_service import DriverService
 from app.services import dispatch_service
 from app.services.otp_service import otp_service
 from app.services.audit_service import audit_service
+from app.services.buyer_notifications import record_order_update
+from app.schemas.cash import CashAmount
+from app.services.cash_reconciliation import COD_PAYMENT_MODE, cash_totals, record_cash_movement
+from app.services.payment_reconciliation import paise
+from app.services.settlement_ledger import accrue_payables
+from app.services.settlement_payouts import statement
 from app.schemas.driver import (
     DriverFeedCompositeResponse,
     DriverProfileResponse,
@@ -27,8 +34,8 @@ from app.schemas.common import ApiResponse
 
 router = APIRouter(prefix="/driver", tags=["Driver BFF Endpoints"])
 
-# Delivery OTPs are only issued and accepted while the truck is at or heading to the site.
-DELIVERY_OTP_TRIP_STATUSES = [TripStatus.IN_TRANSIT, TripStatus.ARRIVED_AT_SITE]
+# Delivery OTPs are only issued and accepted at the delivery site.
+DELIVERY_OTP_TRIP_STATUSES = [TripStatus.ARRIVED_AT_SITE]
 
 
 @router.get("/feed", response_model=ApiResponse[DriverFeedCompositeResponse])
@@ -42,6 +49,16 @@ async def get_driver_feed(
     driver_id = current_user.id
     data = await DriverService.get_driver_feed_composite(db, driver_id)
     return ApiResponse(data=data, message="Driver feed data retrieved successfully")
+
+
+@router.get("/settlements", response_model=ApiResponse[dict])
+async def get_driver_settlements(
+    page: int = Query(1, ge=1, le=10_000), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.role != UserRole.DRIVER:
+        raise HTTPException(status_code=403, detail="Driver role required")
+    return ApiResponse(data=await statement(db, "driver", current_user.id, page))
 
 
 @router.get("/profile", response_model=ApiResponse[DriverProfileResponse])
@@ -139,7 +156,9 @@ async def update_trip_status(
 
 
 @router.post("/request-delivery-otp", response_model=ApiResponse[dict])
+@limiter.limit("3/minute")
 async def request_delivery_otp(
+    request: Request,
     req: Optional[DeliveryOtpRequest] = None,
     trip_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
@@ -182,7 +201,7 @@ async def request_delivery_otp(
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
-    otp = await otp_service.generate_delivery_otp(order.id, customer.phone)
+    otp, sms_sent = await otp_service.generate_delivery_otp(db, order.id, customer.phone)
 
     from app.core.websocket import manager, EventType
     try:
@@ -199,8 +218,8 @@ async def request_delivery_otp(
         pass
 
     return ApiResponse(
-        data={"otpSent": True, "tripId": target_trip_id, "orderId": order.id},
-        message="OTP sent to customer's phone for delivery verification"
+        data={"otpSent": sms_sent, "otpAvailable": True, "tripId": target_trip_id, "orderId": order.id},
+        message="OTP is available in the buyer's order tracking" + (" and was sent by SMS" if sms_sent else "; SMS delivery was unavailable")
     )
 
 
@@ -234,7 +253,16 @@ async def verify_delivery_otp(
     if trip.status not in DELIVERY_OTP_TRIP_STATUSES:
         raise HTTPException(status_code=400, detail="Delivery OTP is only accepted once the truck reaches the site")
 
-    is_valid = await otp_service.validate_delivery_otp(trip.order_id, target_otp)
+    await db.execute(update(Order).where(Order.id == trip.order_id).values(id=Order.id))
+    order = await db.get(Order, trip.order_id, populate_existing=True)
+    if not order or order.status != OrderStatus.OUT_FOR_DELIVERY:
+        raise HTTPException(status_code=409, detail="This order is no longer out for delivery")
+    if order.payment_mode == COD_PAYMENT_MODE:
+        totals = await cash_totals(db, order.id)
+        if totals.get("collection", 0) != paise(order.grand_total):
+            raise HTTPException(status_code=409, detail="Record the full cash amount before completing handover")
+
+    is_valid = await otp_service.validate_delivery_otp(db, trip.order_id, target_otp)
 
     if not is_valid:
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
@@ -254,6 +282,8 @@ async def verify_delivery_otp(
         .values(status=OrderStatus.DELIVERED)
     )
 
+    record_order_update(db, order, 'delivered')
+    await accrue_payables(db, order)
     await db.commit()
 
     from app.core.websocket import manager, EventType
@@ -282,6 +312,21 @@ async def verify_delivery_otp(
         data={"verified": True, "tripId": target_trip_id, "orderId": trip.order_id},
         message="OTP verified successfully. Delivery completed."
     )
+
+
+@router.post("/trips/{trip_id}/cash", response_model=ApiResponse[dict])
+async def collect_delivery_cash(
+    trip_id: str, req: CashAmount,
+    idempotency_key: str = Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$"),
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    if current_user.role != UserRole.DRIVER:
+        raise HTTPException(status_code=403, detail="Driver role required")
+    trip = await db.get(DeliveryTrip, trip_id)
+    if not trip or trip.driver_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    result = await record_cash_movement(db, trip.order_id, current_user.id, "collection", req.amountPaise, idempotency_key, trip_id=trip_id)
+    return ApiResponse(data=result, message="Cash collection recorded")
 
 
 @router.get("/offers", response_model=ApiResponse[List[Dict[str, Any]]])

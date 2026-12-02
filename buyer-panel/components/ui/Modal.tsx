@@ -76,6 +76,7 @@ export const Modal: React.FC<ModalProps> = ({
 
       <div
         role="dialog"
+        data-form-theme="dark"
         aria-modal="true"
         className={`relative z-10 bg-[#0d1527] border border-slate-800/90 text-white rounded-3xl shadow-2xl shadow-black/50 flex flex-col w-full max-h-[90vh] overflow-hidden transition-all duration-300 [&_label]:!text-[#e6f7ff] ${getMaxWidthClass(
           maxWidth
@@ -93,12 +94,12 @@ export const Modal: React.FC<ModalProps> = ({
               )}
               <div className="min-w-0 flex-1">
                 {title && (
-                  <h3 className="text-base sm:text-lg font-medium text-white tracking-tight leading-snug truncate">
+                  <h3 className="text-base sm:text-lg font-medium text-white tracking-tight leading-snug break-words">
                     {title}
                   </h3>
                 )}
                 {subtitle && (
-                  <p className="text-xs text-slate-400 font-normal mt-0.5 truncate leading-relaxed">
+                  <p className="text-xs text-slate-400 font-normal mt-0.5 break-words leading-relaxed">
                     {subtitle}
                   </p>
                 )}
@@ -122,7 +123,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {footer && (
-          <div className="p-4 sm:p-5 px-5 sm:px-6 border-t border-slate-800/80 bg-[#090f1d] shrink-0 flex items-center justify-end gap-3">
+          <div className="p-4 sm:p-5 px-5 sm:px-6 border-t border-slate-800/80 bg-[#090f1d] shrink-0 flex flex-wrap items-center justify-end gap-3">
             {footer}
           </div>
         )}

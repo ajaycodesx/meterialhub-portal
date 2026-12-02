@@ -68,7 +68,7 @@ export const OrderRatingModal: React.FC<OrderRatingModalProps> = ({
           <div className="h-11 w-11 rounded-2xl bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-xs">
             <FaCheck className="h-5 w-5" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-900">Thank You for Your Feedback</h3>
+          <h3 className="text-sm font-medium text-slate-900">Thank You for Your Feedback</h3>
           <p className="text-xs font-medium text-slate-600 max-w-xs mx-auto">
             Your review helps verify genuine merchant material quality and delivery reliability.
           </p>
@@ -101,13 +101,13 @@ export const OrderRatingModal: React.FC<OrderRatingModalProps> = ({
                 );
               })}
             </div>
-            <span className="text-xs font-semibold text-slate-800">
+            <span className="text-xs font-medium text-slate-800">
               {rating === 5 ? '5 Stars - Outstanding Quality' : rating === 4 ? '4 Stars - Good Experience' : rating === 3 ? '3 Stars - Satisfactory' : rating === 2 ? '2 Stars - Needs Improvement' : '1 Star - Poor Experience'}
             </span>
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700 block">
+            <label className="text-xs font-medium text-slate-700 block">
               Contractor Feedback (Optional)
             </label>
             <textarea

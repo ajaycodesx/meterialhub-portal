@@ -1,0 +1,298 @@
+version: "3.9"
+
+networks:
+  materialhub_ha_net:
+    driver: overlay
+    attachable: true
+
+volumes:
+  postgres_primary_data:
+  postgres_replica_data:
+  redis_master_data:
+
+services:
+
+  backend:
+    image: materialhub/backend:latest
+    deploy:
+      replicas: 3
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-primary:5432/${POSTGRES_DB}
+      DATABASE_REPLICA_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-replica:5432/${POSTGRES_DB}
+      REDIS_SENTINEL_HOSTS: redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
+      REDIS_SENTINEL_MASTER: materialhub-master
+      ENVIRONMENT: production
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - postgres-primary
+      - postgres-replica
+      - redis-master
+
+  nginx:
+    image: nginx:1.25-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx-ha.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - backend
+
+  buyer-panel:
+    image: materialhub/buyer-panel:latest
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+
+  vendor-panel:
+    image: materialhub/vendor-panel:latest
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+
+  driver-panel:
+    image: materialhub/driver-panel:latest
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+
+  admin-panel:
+    image: materialhub/admin-panel:latest
+    deploy:
+      replicas: 1
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+
+  postgres-primary:
+    image: postgres:16-alpine
+    volumes:
+      - postgres_primary_data:/var/lib/postgresql/data
+      - ./postgres-replication/primary.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres-replication/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.role == primary-db
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - materialhub_ha_net
+
+  postgres-replica:
+    image: postgres:16-alpine
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./postgres-replication/replica.conf:/etc/postgresql/postgresql.conf:ro
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_REPLICATION_USER}
+      PGPASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
+      POSTGRES_PRIMARY_HOST: postgres-primary
+      POSTGRES_REPLICATION_USER: ${POSTGRES_REPLICATION_USER}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
+    command: >
+      bash -c "
+        until pg_isready -h postgres-primary -U ${POSTGRES_USER}; do sleep 2; done;
+        if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
+          PGPASSWORD=${POSTGRES_REPLICATION_PASSWORD} pg_basebackup
+            -h postgres-primary
+            -D /var/lib/postgresql/data
+            -U ${POSTGRES_REPLICATION_USER}
+            -Fp -Xs -P -R;
+        fi;
+        postgres -c config_file=/etc/postgresql/postgresql.conf
+      "
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.role == replica-db
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - postgres-primary
+
+  redis-master:
+    image: redis:7-alpine
+    volumes:
+      - redis_master_data:/data
+    command: redis-server --requirepass ${REDIS_PASSWORD} --appendonly yes --bind 0.0.0.0
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.role == primary-db
+      restart_policy:
+        condition: on-failure
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - materialhub_ha_net
+
+  redis-sentinel-1:
+    image: redis:7-alpine
+    command: >
+      sh -c "
+        echo 'sentinel monitor materialhub-master redis-master 6379 2' > /sentinel.conf &&
+        echo 'sentinel auth-pass materialhub-master ${REDIS_PASSWORD}' >> /sentinel.conf &&
+        echo 'sentinel down-after-milliseconds materialhub-master 5000' >> /sentinel.conf &&
+        echo 'sentinel failover-timeout materialhub-master 10000' >> /sentinel.conf &&
+        echo 'sentinel parallel-syncs materialhub-master 1' >> /sentinel.conf &&
+        redis-sentinel /sentinel.conf
+      "
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - redis-master
+
+  redis-sentinel-2:
+    image: redis:7-alpine
+    command: >
+      sh -c "
+        echo 'sentinel monitor materialhub-master redis-master 6379 2' > /sentinel.conf &&
+        echo 'sentinel auth-pass materialhub-master ${REDIS_PASSWORD}' >> /sentinel.conf &&
+        echo 'sentinel down-after-milliseconds materialhub-master 5000' >> /sentinel.conf &&
+        echo 'sentinel failover-timeout materialhub-master 10000' >> /sentinel.conf &&
+        echo 'sentinel parallel-syncs materialhub-master 1' >> /sentinel.conf &&
+        redis-sentinel /sentinel.conf
+      "
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - redis-master
+
+  redis-sentinel-3:
+    image: redis:7-alpine
+    command: >
+      sh -c "
+        echo 'sentinel monitor materialhub-master redis-master 6379 2' > /sentinel.conf &&
+        echo 'sentinel auth-pass materialhub-master ${REDIS_PASSWORD}' >> /sentinel.conf &&
+        echo 'sentinel down-after-milliseconds materialhub-master 5000' >> /sentinel.conf &&
+        echo 'sentinel failover-timeout materialhub-master 10000' >> /sentinel.conf &&
+        echo 'sentinel parallel-syncs materialhub-master 1' >> /sentinel.conf &&
+        redis-sentinel /sentinel.conf
+      "
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+    networks:
+      - materialhub_ha_net
+    depends_on:
+      - redis-master

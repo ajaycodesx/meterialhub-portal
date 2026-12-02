@@ -1,6 +1,87 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Poppins:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
 
+/* Keep primary controls aligned across pages; menu items and card buttons
+   have their own layouts and are not form controls. */
+button:not(.flex-col):not([role="switch"]):not([data-ui-select-option]):not([data-ui-calendar-day]):not([data-ui-calendar-clear]),
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
+select {
+  height: 2.75rem;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+}
+button:has(> svg:only-child):not([role="switch"]):not([data-ui-select-option]):not([data-ui-calendar-day]) {
+  width: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+/* Shared form controls on dark dialog surfaces. */
+[data-form-theme="dark"] [data-ui-input],
+[data-form-theme="dark"] [data-ui-select-trigger],
+[data-form-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+[data-form-theme="dark"] textarea {
+  background-color: #17243a;
+  border-color: #34455e;
+  color: #f1f5f9;
+  box-shadow: inset 0 1px 2px rgb(2 6 23 / 0.25);
+}
+[data-form-theme="dark"] [data-ui-input]::placeholder,
+[data-form-theme="dark"] textarea::placeholder,
+[data-form-theme="dark"] input::placeholder,
+[data-form-theme="dark"] [data-ui-select-trigger] .text-slate-400 {
+  color: #a2b2c7;
+}
+[data-form-theme="dark"] [data-ui-input]:focus,
+[data-form-theme="dark"] input:focus-visible,
+[data-form-theme="dark"] textarea:focus-visible,
+[data-form-theme="dark"] [data-ui-select-trigger]:focus-visible {
+  border-color: #ff8738;
+  outline: 2px solid rgb(255 101 0 / 0.3);
+  outline-offset: 1px;
+}
+[data-form-theme="dark"] [data-ui-select-trigger] .text-slate-800,
+[data-form-theme="dark"] [data-ui-date-label] {
+  color: #e6f0fa;
+}
+[data-form-theme="dark"] [data-ui-select-menu],
+[data-form-theme="dark"] [data-ui-calendar] {
+  background-color: #101d31;
+  border-color: #34455e;
+  color: #e6f0fa;
+}
+[data-form-theme="dark"] [data-ui-select-option] {
+  color: #e6f0fa;
+}
+[data-form-theme="dark"] [data-ui-select-option] .text-slate-500 {
+  color: #a2b2c7;
+}
+[data-form-theme="dark"] [data-ui-select-option][aria-pressed="true"] {
+  background-color: #3a2b27;
+  color: #ffb27d;
+}
+[data-form-theme="dark"] [data-ui-select-option]:hover,
+[data-form-theme="dark"] [data-ui-calendar-nav]:hover,
+[data-form-theme="dark"] [data-ui-calendar-day]:not([aria-pressed="true"]):hover,
+[data-form-theme="dark"] [data-ui-calendar-clear]:hover {
+  background-color: #243650;
+  color: #fff;
+}
+[data-form-theme="dark"] [data-ui-calendar-nav] {
+  background-color: #1b2b43;
+  color: #e6f0fa;
+}
+[data-form-theme="dark"] [data-ui-calendar-day]:not([aria-pressed="true"]),
+[data-form-theme="dark"] [data-ui-calendar-clear] {
+  color: #d8e4f1;
+}
+[data-form-theme="dark"] [data-ui-input]:disabled,
+[data-form-theme="dark"] [data-ui-select-trigger]:disabled {
+  background-color: #17243a;
+}
+
 @theme {
   --font-sans: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-heading: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;

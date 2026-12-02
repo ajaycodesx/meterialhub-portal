@@ -13,6 +13,7 @@ export interface SelectOption {
 
 export interface SelectProps {
   label?: string;
+  labelClassName?: string;
   options?: SelectOption[];
   value?: string | number;
   onChange?: (value: string | number) => void;
@@ -31,6 +32,7 @@ export interface SelectProps {
 
 export const Select: React.FC<SelectProps> = ({
   label,
+  labelClassName,
   options = [],
   value,
   onChange,
@@ -99,7 +101,7 @@ export const Select: React.FC<SelectProps> = ({
         return 'h-12 px-4 text-sm font-medium rounded-xl';
       case 'md':
       default:
-        return 'h-10 sm:h-11 px-3.5 text-xs font-medium rounded-xl';
+        return 'min-h-11 py-2 px-3.5 text-xs font-medium rounded-xl';
     }
   };
 
@@ -150,9 +152,16 @@ export const Select: React.FC<SelectProps> = ({
   };
 
   return (
-    <div className={`space-y-1.5 ${isOpen ? 'z-40 relative' : 'z-10 relative'} ${className}`} ref={containerRef}>
+    <div className={`space-y-1.5 ${isOpen ? 'z-40 relative' : 'z-10 relative'} ${className}`} ref={containerRef}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && isOpen) {
+          event.stopPropagation();
+          setIsOpen(false);
+          containerRef.current?.querySelector<HTMLButtonElement>('[data-ui-select-trigger]')?.focus();
+        }
+      }}>
       {label && (
-        <label className={`block ${getLabelClasses(size, variant)}`}>
+        <label className={`block ${labelClassName || getLabelClasses(size, variant)}`}>
           {label}
         </label>
       )}
@@ -165,15 +174,17 @@ export const Select: React.FC<SelectProps> = ({
         ) : (
           <button
             type="button"
+            data-ui-select-trigger
+            aria-expanded={isOpen}
             disabled={disabled}
             onClick={() => setIsOpen(!isOpen)}
             className={`w-full ${getSizeClasses(size)} ${getTriggerVariantClasses(variant)} transition-all flex items-center justify-between gap-2 text-left focus:outline-hidden cursor-pointer shadow-2xs ${
               disabled ? 'opacity-50 cursor-not-allowed' : ''
             }`}
           >
-            <div className="flex items-center gap-2 truncate">
+            <div className="flex min-w-0 items-center gap-2">
               {icon && <span className="shrink-0">{icon}</span>}
-              <span className={selectedOption ? (variant === 'dark' ? 'text-white' : 'text-slate-800') : 'text-slate-400'}>
+              <span className={`min-w-0 break-words [overflow-wrap:anywhere] ${selectedOption ? (variant === 'dark' ? 'text-white' : 'text-slate-800') : 'text-slate-400'}`}>
                 {selectedOption ? selectedOption.label : placeholder}
               </span>
             </div>
@@ -188,6 +199,7 @@ export const Select: React.FC<SelectProps> = ({
 
         {isOpen && (
           <div
+            data-ui-select-menu
             className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${
               popoverWidth === 'w-full' && !trigger ? 'left-0 right-0' : popoverWidth
             } ${
@@ -204,6 +216,8 @@ export const Select: React.FC<SelectProps> = ({
                   const isSelected = opt.value === value;
                   return (
                     <button
+                      data-ui-select-option
+                      aria-pressed={isSelected}
                       key={String(opt.value)}
                       type="button"
                       onClick={() => {
@@ -215,10 +229,10 @@ export const Select: React.FC<SelectProps> = ({
                         isSelected
                       )}`}
                     >
-                      <div className="flex items-center gap-2 truncate">
+                      <div className="flex min-w-0 items-center gap-2">
                         {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-                        <div className="truncate">
-                          <div className="truncate">{opt.label}</div>
+                        <div className="min-w-0">
+                          <div className="break-words [overflow-wrap:anywhere]">{opt.label}</div>
                           {opt.description && (
                             <div className={`text-[10px] font-normal ${variant === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
                               {opt.description}

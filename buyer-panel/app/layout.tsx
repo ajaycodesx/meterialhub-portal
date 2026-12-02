@@ -19,8 +19,8 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "MaterialHub - Wholesale Construction Materials Platform",
-  description: "Direct B2B and retail marketplace for Cement, TMT Steel, PVC Pipes, Paints & Hardware.",
+  title: "MaterialHub | Wholesale Building Materials",
+  description: "Browse cement, steel, pipes, paint and electrical supplies from local building material stores.",
   manifest: "/manifest.json",
   robots: {
     index: false,

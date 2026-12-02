@@ -1,4 +1,23 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+import type { BuyerCatalog, OrderCalculation, ProductDetailResponse, SavedSite } from '../types/buyer';
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+
+export interface PublicBusinessInformation {
+  legalName: string; address: string; customerCareEmail: string; customerCarePhone: string;
+  grievanceOfficerName: string; grievanceOfficerDesignation: string; grievanceEmail: string; grievancePhone: string;
+  terms: string; privacy: string; returns: string;
+}
+
+export interface BuyerNotification {
+  id: string; orderId: string; type: string; title: string; message: string;
+  createdAt: string; read: boolean;
+}
+
+export interface DevelopmentTaxScenario {
+  placeOfSupplyStateCode: string;
+  taxTreatment: 'cgst_sgst' | 'cgst_utgst' | 'igst';
+  freightTaxRateBps: number;
+}
 
 export interface ApiResponse<T> {
   success: boolean;
@@ -18,6 +37,7 @@ export class ApiError extends Error {
 class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
+  private signOutInFlight: Promise<void> | null = null;
 
   constructor(baseUrl: string = API_BASE_URL) {
     this.baseUrl = baseUrl;
@@ -36,15 +56,36 @@ class ApiClient {
         localStorage.removeItem('buyer_access_token');
         localStorage.removeItem('access_token');
       }
+      window.dispatchEvent(new Event('buyer-auth-change'));
     }
   }
 
   getToken(): string | null {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('buyer_access_token') || localStorage.getItem('access_token');
-      if (stored) this.token = stored;
+      this.token = stored;
     }
     return this.token;
+  }
+
+  async signOut(): Promise<void> {
+    const token = this.getToken();
+    this.setToken(null);
+    if (!token) return this.signOutInFlight ?? undefined;
+    const pending = (async () => {
+      try {
+        await fetch(`${this.baseUrl}/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch { /* Local sign-out still completes if the server is unreachable. */ }
+    })();
+    this.signOutInFlight = pending;
+    try { await pending; } finally { if (this.signOutInFlight === pending) this.signOutInFlight = null; }
+  }
+
+  async waitForSignOut(): Promise<void> {
+    await this.signOutInFlight;
   }
 
   private async request<T>(
@@ -55,9 +96,7 @@ class ApiClient {
 
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('buyer_access_token') || localStorage.getItem('access_token');
-      if (stored) {
-        this.token = stored;
-      }
+      this.token = stored;
     }
 
     const headers: Record<string, string> = {
@@ -68,8 +107,9 @@ class ApiClient {
       headers['Content-Type'] = 'application/json';
     }
 
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
+    const requestToken = endpoint === '/auth/login' || endpoint === '/auth/register' ? null : this.token;
+    if (requestToken) {
+      headers['Authorization'] = `Bearer ${requestToken}`;
     }
 
     try {
@@ -86,7 +126,7 @@ class ApiClient {
       }
 
       if (!response.ok) {
-        if (response.status === 401) {
+        if (response.status === 401 && requestToken && this.getToken() === requestToken) {
           this.setToken(null);
         }
         const errorMsg = data?.message || data?.detail || `HTTP ${response.status} Request Failed`;
@@ -106,10 +146,11 @@ class ApiClient {
     return this.request<T>(endpoint, { method: 'GET' });
   }
 
-  async post<T>(endpoint: string, body: any): Promise<T> {
+  async post<T>(endpoint: string, body: unknown, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
       body: JSON.stringify(body),
+      headers,
     });
   }
 
@@ -124,42 +165,78 @@ class ApiClient {
     return this.request<T>(endpoint, { method: 'DELETE' });
   }
 
-  async upload<T>(file: File): Promise<T> {
-    const formData = new FormData();
-    formData.append('file', file);
-    return this.request<T>('/upload', {
-      method: 'POST',
-      body: formData,
-    });
+  async patch<T>(endpoint: string, body: unknown): Promise<T> {
+    return this.request<T>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  async postForm<T>(endpoint: string, body: FormData): Promise<T> {
+    return this.request<T>(endpoint, { method: 'POST', body });
   }
 }
 
 export const apiClient = new ApiClient();
 
 export const authApi = {
-  login: (phoneOrEmail: string, password: string) =>
-    apiClient.post('/auth/login', { phone_or_email: phoneOrEmail, password }),
+  login: async (phoneOrEmail: string, password: string) => {
+    await apiClient.waitForSignOut();
+    return apiClient.post('/auth/login', { phone_or_email: phoneOrEmail, password });
+  },
 
-  register: (data: { name: string; email: string; phone: string; password: string; role: string }) =>
-    apiClient.post('/auth/register', data),
+  register: async (data: { name: string; email: string; phone: string; password: string; role: string }) => {
+    await apiClient.waitForSignOut();
+    return apiClient.post('/auth/register', data);
+  },
 
   getProfile: () => apiClient.get('/auth/me'),
+
+  updateName: (name: string) => apiClient.patch<{ name: string }>('/auth/me', { name }),
+
+  saveSite: (data: Omit<SavedSite, 'id'>, id?: string) => id
+    ? apiClient.put<{ saved_addresses: SavedSite[] }>(`/auth/me/sites/${encodeURIComponent(id)}`, data)
+    : apiClient.post<{ saved_addresses: SavedSite[] }>('/auth/me/sites', data),
+
+  deleteSite: (id: string) => apiClient.delete<{ saved_addresses: SavedSite[] }>(`/auth/me/sites/${encodeURIComponent(id)}`),
 };
 
+type DisputeItemSelection = { orderItemId: string; quantity: number };
+export type DisputeOrderItem = DisputeItemSelection & { title: string; unit: string };
+
+export interface BuyerBillingProfile {
+  legalName: string;
+  gstin: string | null;
+  address: string;
+  stateName: string;
+  stateCode: string;
+  pincode: string;
+}
+
 export const buyerApi = {
+  getNotifications: (offset = 0, limit = 50) => apiClient.get<{ unreadCount: number; hasMore: boolean; notifications: BuyerNotification[] }>(`/buyer/notifications?offset=${offset}&limit=${limit}`),
+  markNotificationRead: (id: string) => apiClient.post<{ read: boolean }>(`/buyer/notifications/${encodeURIComponent(id)}/read`, {}),
+  markAllNotificationsRead: () => apiClient.post<{ markedRead: number }>('/buyer/notifications/read-all', {}),
+  getPublicBusiness: () => apiClient.get<PublicBusinessInformation | null>('/buyer/business-information'),
+  getBillingProfile: () => apiClient.get<{ profile: BuyerBillingProfile | null }>('/buyer/billing-profile'),
+  saveBillingProfile: (data: BuyerBillingProfile) => apiClient.put<{ profile: BuyerBillingProfile }>('/buyer/billing-profile', data),
   getHome: () => apiClient.get('/buyer/home'),
+  getPaymentMethods: () => apiClient.get<string[]>('/buyer/payment-methods'),
+  getProduct: (productId: string) => apiClient.get<ProductDetailResponse>(`/buyer/products/${encodeURIComponent(productId)}`),
 
   getCatalog: (params?: { category?: string; brand?: string; merchant_id?: string; query?: string }) => {
-    const queryString = new URLSearchParams(params as any).toString();
-    return apiClient.get(`/buyer/catalog${queryString ? `?${queryString}` : ''}`);
+    const queryString = new URLSearchParams(params).toString();
+    return apiClient.get<BuyerCatalog>(`/buyer/catalog${queryString ? `?${queryString}` : ''}`);
   },
 
   calculateOrder: (data: {
     items: { productId: string; quantity: number }[];
-    pincode: string;
-    distanceKm: number;
+    pincode?: string;
+    deliveryAddress?: string;
+    distanceKm?: number;
     craneNeeded: boolean;
-  }) => apiClient.post('/buyer/calculate-order', data),
+    merchantId?: string;
+    deliveryLatitude?: number;
+    deliveryLongitude?: number;
+    developmentTaxScenario?: DevelopmentTaxScenario;
+  }) => apiClient.post<OrderCalculation>('/buyer/calculate-order', data),
 
   createOrder: (data: {
     merchantId: string;
@@ -168,20 +245,83 @@ export const buyerApi = {
     pincode: string;
     siteConstraints: { roadWidth: string; craneNeeded: boolean; unloadingTimeSlot: string };
     paymentMode: string;
-  }) => apiClient.post('/buyer/orders', data),
+    deliveryLatitude?: number;
+    deliveryLongitude?: number;
+    expectedGrandTotal?: number;
+    developmentTaxScenario?: DevelopmentTaxScenario;
+    expectedTaxFingerprint?: string;
+  }, checkoutKey: string) => apiClient.post<{ orderId: string; status: string }>('/buyer/orders', data, {
+    'Idempotency-Key': checkoutKey,
+  }),
 
   getOrders: () => apiClient.get('/buyer/orders'),
-  getOrderTracking: (orderId: string) => apiClient.get(`/buyer/orders/${orderId}/tracking`),
+  recoverCheckout: (key: string) => apiClient.get<{orderId: string; status: string}>(`/buyer/checkout-attempts/${encodeURIComponent(key)}`),
+  getOrderTracking: <T = unknown>(orderId: string) => apiClient.get<T>(`/buyer/orders/${encodeURIComponent(orderId)}/tracking`),
+  getOrderTaxSnapshot: (orderId: string) => apiClient.get<{ kind: string }>(`/buyer/orders/${encodeURIComponent(orderId)}/tax-snapshot`),
+
+  downloadTestInvoicePreview: async (orderId: string) => {
+    const response = await fetch(`${API_BASE_URL}/buyer/orders/${encodeURIComponent(orderId)}/test-invoice-preview`, {
+      headers: { Authorization: `Bearer ${apiClient.getToken() ?? ''}` },
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.detail || 'Unable to download the test preview.');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'test-invoice-preview.html';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  downloadOrderReceipt: async (orderId: string) => {
+    const response = await fetch(`${API_BASE_URL}/buyer/orders/${encodeURIComponent(orderId)}/receipt`, {
+      headers: { Authorization: `Bearer ${apiClient.getToken() ?? ''}` },
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.detail || 'Unable to download the receipt.');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `receipt-${orderId}.html`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 
   submitBoqQuote: (data: {
     projectName: string;
     deliveryPincode: string;
     siteAddress: string;
     rawMaterialsText?: string;
-    fileUrl?: string;
-  }) => apiClient.post('/buyer/boq-quotes', data),
+    merchantIds: string[];
+  }, attachment?: File) => {
+    const form = new FormData();
+    form.append('application', JSON.stringify(data));
+    if (attachment) form.append('attachment', attachment);
+    return apiClient.postForm('/buyer/boq-quotes', form);
+  },
 
   getBoqQuotes: () => apiClient.get('/buyer/boq-quotes'),
+
+  acceptBoqBid: (quoteId: string, bidId: string) => apiClient.post(
+    `/buyer/boq-quotes/${encodeURIComponent(quoteId)}/bids/${encodeURIComponent(bidId)}/accept`, {},
+  ),
+
+  downloadBoqAttachment: async (quoteId: string) => {
+    const response = await fetch(`${API_BASE_URL}/buyer/boq-quotes/${encodeURIComponent(quoteId)}/attachment`, {
+      headers: { Authorization: `Bearer ${apiClient.getToken() ?? ''}` },
+    });
+    if (!response.ok) throw new Error('Could not download the BOQ attachment.');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'bill-of-quantities.pdf';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 
   cancelOrder: (orderId: string, reason?: string) =>
     apiClient.post(`/buyer/orders/${orderId}/cancel`, { reason }),
@@ -189,7 +329,16 @@ export const buyerApi = {
   rateOrder: (orderId: string, rating: number, reviewText?: string) =>
     apiClient.post(`/buyer/orders/${orderId}/rate`, { rating, reviewText }),
 
-  uploadFile: (file: File) => apiClient.upload(file),
+  getDisputeItems: (orderId: string) => apiClient.get<DisputeOrderItem[]>(
+    `/buyer/orders/${encodeURIComponent(orderId)}/dispute-items`,
+  ),
+
+  raiseDispute: (orderId: string, issueType: string, description: string, items: DisputeItemSelection[] = []) =>
+    apiClient.post(`/buyer/orders/${encodeURIComponent(orderId)}/dispute`, { issueType, description, items }),
+
+  getCaseMessages: (caseId: string, offset = 0) => apiClient.get<{ messages: { id: string; sender: string; body: string; createdAt: string }[]; hasMore: boolean; canReply: boolean }>(`/buyer/disputes/${encodeURIComponent(caseId)}/messages?offset=${offset}`),
+  sendCaseMessage: (caseId: string, body: string, key: string) => apiClient.post(`/buyer/disputes/${encodeURIComponent(caseId)}/messages`, { body }, { 'Idempotency-Key': key }),
+
 };
 
 export const vendorApi = {

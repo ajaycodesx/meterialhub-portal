@@ -7,76 +7,80 @@ import {
   FaMapLocationDot,
   FaTruckFast,
   FaPhone,
-  FaCommentDots,
   FaCircleCheck,
   FaClock,
   FaFileInvoiceDollar,
   FaTriangleExclamation,
-  FaHeadset,
   FaKey,
   FaCheck,
   FaLocationPin,
   FaCompass
 } from 'react-icons/fa6';
-import { HardwareMerchant, LocationState } from '../../types/buyer';
-import { VehicleOption } from './CartVehicleSelection';
 import { Button } from '../ui/Button';
 import { buyerApi, apiClient } from '../../lib/api';
 import { NoData } from '../common/NoData';
 import { PageBanner } from './PageBanner';
+import { OrderDisputeModal } from './OrderDisputeModal';
+import { CaseMessages } from './CaseMessages';
 
 interface LiveTrackingPageProps {
   orderId: string;
-  merchant: HardwareMerchant;
-  vehicle: VehicleOption | null;
-  location: LocationState;
   onBackToSuccess: () => void;
   onReturnHome: () => void;
 }
 
 export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   orderId,
-  merchant,
-  vehicle,
-  location,
   onBackToSuccess,
   onReturnHome
 }) => {
-  const [reportDelaySent, setReportDelaySent] = useState(false);
-  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [reportDelayOpen, setReportDelayOpen] = useState(false);
   const [trackingData, setTrackingData] = useState<any>(null);
+  const [trackingError, setTrackingError] = useState('');
   const [isWsConnected, setIsWsConnected] = useState(false);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
     let reconnectTimer: NodeJS.Timeout;
+    let active = true;
 
     async function fetchTracking() {
       if (!orderId) return;
       try {
         const res: any = await buyerApi.getOrderTracking(orderId);
-        setTrackingData(res);
+        if (active) {
+          setTrackingData(res);
+          setTrackingError('');
+        }
       } catch (err) {
-        console.error('Tracking fetch error:', err);
+        if (active) {
+          setTrackingData(null);
+          setTrackingError(err instanceof Error ? err.message : 'Unable to load this order.');
+        }
       }
     }
 
     function setupWebSocket() {
-      if (typeof window === 'undefined') return;
+      if (!active) return;
       const token = apiClient.getToken();
       if (!token) return;
-      const wsUrl = process.env.NEXT_PUBLIC_WS_URL || `ws://${window.location.hostname}:8000/api/v1/ws/connect?token=${token}`;
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+      const wsUrl = process.env.NEXT_PUBLIC_WS_URL || `${apiUrl.replace(/^http/, 'ws').replace(/\/$/, '')}/ws/connect`;
 
       try {
         socket = new WebSocket(wsUrl);
 
         socket.onopen = () => {
-          setIsWsConnected(true);
+          socket?.send(JSON.stringify({ event: 'auth', data: { token } }));
         };
 
         socket.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
+            if (data.event === 'authenticated') {
+              setIsWsConnected(true);
+              return;
+            }
             if (['order_status_update', 'trip_status_update', 'delivery_verification', 'notification'].includes(data.event)) {
               fetchTracking();
             }
@@ -86,6 +90,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
         };
 
         socket.onclose = (event) => {
+          if (!active) return;
           setIsWsConnected(false);
           if (event.code === 4001) return;
           reconnectTimer = setTimeout(setupWebSocket, 3000);
@@ -105,24 +110,29 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
     const fallbackInterval = setInterval(fetchTracking, 4000);
 
     return () => {
+      active = false;
       if (socket) socket.close();
       clearTimeout(reconnectTimer);
       clearInterval(fallbackInterval);
     };
   }, [orderId]);
 
-  const currentStatus = trackingData?.status || 'confirmed';
+  if (!trackingData) return <p className="mx-auto p-8" role={trackingError ? 'alert' : 'status'}>{trackingError || 'Loading order tracking…'}</p>;
+
+  const currentStatus = trackingData.status;
+  const merchantName = trackingData.store?.name || 'Supplier';
+  const deliveryAddress = trackingData.deliveryAddress;
   const trip = trackingData?.trip;
   const driver = trip?.driver;
   const activeOtp = trackingData?.verificationOtp;
 
-  const isConfirmed = true;
-  const isPacked = ['packing', 'out_for_delivery', 'delivered'].includes(currentStatus) || Boolean(trip);
-  const isAssigned = Boolean(driver) || ['out_for_delivery', 'delivered'].includes(currentStatus);
+  const isConfirmed = ['confirmed', 'packing', 'out_for_delivery', 'delivered'].includes(currentStatus);
+  const isPacked = ['packing', 'out_for_delivery', 'delivered'].includes(currentStatus);
+  const isAssigned = isConfirmed && Boolean(driver || trip?.driverUnavailable);
   const isOutForDelivery = ['out_for_delivery', 'delivered'].includes(currentStatus) || trip?.status === 'in_transit' || trip?.status === 'arrived_at_site';
   const isDelivered = currentStatus === 'delivered' || trip?.status === 'unloaded_completed';
 
-  const driverName = driver?.name || (trip ? 'Searching for a driver' : 'No data');
+  const driverName = driver?.name || (trip?.driverUnavailable ? 'Driver currently unavailable' : trip ? 'Searching for a driver' : 'No data');
   const driverPhone = driver?.phone || '';
   const vehicleName = driver?.vehicleType || trip?.vehicleType || 'No data';
   const vehicleReg = driver?.regNumber || 'No data';
@@ -149,13 +159,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <span>Order ID: <strong className="text-slate-900 font-medium">{orderId || 'No data'}</strong></span>
             <span className="h-2.5 w-px bg-slate-300 inline-block" />
-            <span>Live Telemetry &amp; Site Offloading Verification</span>
+            <span>Delivery updates and confirmation</span>
           </div>
         }
         rightContent={
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
             <span className={`text-xs font-medium ${isWsConnected ? 'text-emerald-700' : 'text-slate-600'}`}>
-              {isWsConnected ? 'Live WebSocket Push' : 'Telemetry Sync'}
+              {isWsConnected ? 'Live updates connected' : 'Reconnecting to live updates'}
             </span>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-800">
               <FaCircleCheck className={`h-3.5 w-3.5 ${isDelivered ? 'text-emerald-600' : 'text-[#FF6500]'}`} />
@@ -195,12 +205,12 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="h-2.5 w-2.5 rounded-xs bg-orange-500 shrink-0" />
                     <span className="text-slate-500 font-normal">Origin Store:</span>
-                    <span className="text-slate-900 font-medium truncate">{merchant.name}</span>
+                    <span className="text-slate-900 font-medium truncate">{merchantName}</span>
                   </div>
                   <div className="flex items-center gap-2 sm:justify-end min-w-0">
                     <div className="h-2.5 w-2.5 rounded-xs bg-emerald-500 shrink-0" />
                     <span className="text-slate-500 font-normal">Unloading Site:</span>
-                    <span className="text-slate-900 font-medium truncate">{trackingData?.deliveryAddress || location.address || 'No data'}</span>
+                    <span className="text-slate-900 font-medium truncate">{deliveryAddress}</span>
                   </div>
                 </div>
 
@@ -211,7 +221,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                       className="absolute inset-0 w-full h-full border-0"
                       loading="lazy"
                       referrerPolicy="no-referrer-when-downgrade"
-                      title="Live driver location map"
+                      title={liveLat != null ? 'Live driver location map' : 'Store location map'}
                     />
                   ) : (
                     <div className="absolute inset-0 flex items-center justify-center">
@@ -231,13 +241,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                         <span className="font-mono text-[11px] text-slate-500">({vehicleReg})</span>
                         <span className="h-3 w-px bg-slate-300 inline-block" />
                         <span className="text-[11px] font-medium text-emerald-600">
-                          {isDelivered ? 'Delivered' : isOutForDelivery ? 'En-Route' : driver ? 'Assigned' : 'Searching'}
+                          {isDelivered ? 'Delivered' : isOutForDelivery ? 'En-Route' : isAssigned ? 'Assigned' : 'Searching'}
                         </span>
                       </div>
                       <p className="text-slate-500 text-[11px] mt-0.5 flex flex-wrap items-center gap-2">
                         <span>Vehicle: {vehicleName}</span>
                         <span className="h-2.5 w-px bg-slate-200 inline-block" />
-                        <span>Route: {merchant.name} to {trackingData?.deliveryAddress || location.address || 'No data'}</span>
+                        <span>Route: {merchantName} to {deliveryAddress}</span>
                       </p>
                     </div>
                   </div>
@@ -318,7 +328,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
               <div className="bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl shadow-xs space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h3 className="font-medium text-sm sm:text-base text-slate-900">Assigned Delivery Partner</h3>
-                  <span className="inline-flex rounded-xs h-2.5 w-2.5 bg-emerald-500" title="On-Duty Online Status" />
+                  {driver && <span className="inline-flex rounded-xs h-2.5 w-2.5 bg-emerald-500" title="On-Duty Online Status" />}
                 </div>
 
                 <div className="flex items-center gap-3.5">
@@ -331,7 +341,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                {driverPhone && <div className="pt-1">
                   <a
                     href={`tel:${driverPhone}`}
                     className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-medium text-slate-800 transition-all h-10 sm:h-11 cursor-pointer shadow-2xs"
@@ -339,17 +349,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                     <FaPhone className="h-3.5 w-3.5 text-emerald-600" />
                     <span>Call Driver</span>
                   </a>
-                  <button
-                    onClick={() => {
-                      setNoticeMsg(`Direct call/message line active to ${driverName} (${driverPhone})`);
-                      setTimeout(() => setNoticeMsg(null), 5000);
-                    }}
-                    className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-medium text-slate-800 transition-all h-10 sm:h-11 cursor-pointer shadow-2xs"
-                  >
-                    <FaCommentDots className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Chat</span>
-                  </button>
-                </div>
+                </div>}
               </div>
 
               <div className="bg-slate-900 p-5 sm:p-7 rounded-3xl text-white shadow-md space-y-3 relative overflow-hidden">
@@ -381,20 +381,25 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   Support &amp; Quick Actions
                 </h3>
 
-                {noticeMsg && (
-                  <div className="p-3 rounded-2xl bg-blue-50 text-blue-800 text-xs font-medium text-center shadow-xs">
-                    {noticeMsg}
+                {trackingData.dispute && (
+                  <p className="rounded-2xl bg-slate-50 p-3 text-xs text-slate-700">
+                    Case {trackingData.dispute.id} · {trackingData.dispute.status === 'resolved_refund' ? 'Refund resolved' : trackingData.dispute.status.replaceAll('_', ' ')}
+                  </p>
+                )}
+                {trackingData.dispute && <CaseMessages key={trackingData.dispute.id} caseId={trackingData.dispute.id} />}
+                {trackingData.receivedReturns?.length > 0 && (
+                  <div className="space-y-1 rounded-2xl bg-slate-50 p-3 text-xs text-slate-700">
+                    <p className="font-medium">Returned materials received</p>
+                    {trackingData.receivedReturns.map((receipt: { id: string; title: string; quantity: number; unit: string }) => (
+                      <p key={receipt.id}>{receipt.title} · {receipt.quantity} {receipt.unit}</p>
+                    ))}
+                    <p>Refund status is shown separately.</p>
                   </div>
                 )}
-
-                {reportDelaySent ? (
-                  <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-800 text-xs font-medium text-center shadow-xs">
-                    <FaCircleCheck className="h-3.5 w-3.5 text-emerald-600 inline mr-1.5" />
-                    Delay alert sent to logistics supervisor!
-                  </div>
-                ) : (
+                {isConfirmed && !isDelivered && !['open', 'under_investigation'].includes(trackingData.dispute?.status) && (
                   <button
-                    onClick={() => setReportDelaySent(true)}
+                    type="button"
+                    onClick={() => setReportDelayOpen(true)}
                     className="inline-flex items-center justify-center gap-2 w-full px-3.5 py-1.5 rounded-2xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-medium text-slate-800 transition-all h-10 sm:h-11 cursor-pointer shadow-2xs"
                   >
                     <FaTriangleExclamation className="h-3.5 w-3.5 text-amber-600" />
@@ -402,27 +407,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   </button>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2">
                   <button
-                    onClick={() => {
-                      setNoticeMsg('Direct 24x7 Site Logistics Helpline: 1800-425-9999');
-                      setTimeout(() => setNoticeMsg(null), 5000);
-                    }}
-                    className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-medium text-slate-800 transition-all h-10 sm:h-11 cursor-pointer shadow-2xs"
-                  >
-                    <FaHeadset className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Contact Support</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setNoticeMsg(trackingData?.invoiceNumber ? `GST Tax Invoice ${trackingData.invoiceNumber} generated.` : 'Invoice not available yet.');
-                      setTimeout(() => setNoticeMsg(null), 5000);
-                    }}
+                    onClick={onBackToSuccess}
                     className="inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-medium text-slate-800 transition-all h-10 sm:h-11 cursor-pointer shadow-2xs"
                   >
                     <FaFileInvoiceDollar className="h-3.5 w-3.5 text-[#FF6500]" />
-                    <span>View Invoice</span>
+                    <span>Order Summary</span>
                   </button>
                 </div>
 
@@ -442,6 +433,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
         </div>
       </section>
+      {reportDelayOpen && <OrderDisputeModal
+        isOpen
+        orderId={orderId}
+        defaultIssueType="late_delivery"
+        onClose={() => setReportDelayOpen(false)}
+        onSuccess={() => { void buyerApi.getOrderTracking(orderId).then(setTrackingData).catch(() => {}); }}
+      />}
     </div>
   );
 };

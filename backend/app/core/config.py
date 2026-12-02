@@ -10,6 +10,12 @@ DEFAULT_DEV_SECRET = "materialhub-super-secret-jwt-key-change-in-production-2026
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(".env", "backend/.env"),
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
     PROJECT_NAME: str = "MaterialHub API"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
@@ -19,7 +25,7 @@ class Settings(BaseSettings):
 
     SECRET_KEY: str = DEFAULT_DEV_SECRET
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 8
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./materialhub.db"
 
@@ -57,6 +63,9 @@ class Settings(BaseSettings):
 
     RAZORPAY_KEY_ID: Optional[str] = None
     RAZORPAY_KEY_SECRET: Optional[str] = None
+    RAZORPAY_WEBHOOK_SECRET: Optional[str] = None
+    COD_ENABLED: Optional[bool] = None
+    SETTLEMENT_RELEASE_ENABLED: Optional[bool] = None
 
     SENDGRID_API_KEY: Optional[str] = None
     SENDGRID_FROM_EMAIL: Optional[str] = None
@@ -71,6 +80,9 @@ class Settings(BaseSettings):
     AWS_REGION: str = "ap-south-1"
     AWS_S3_BUCKET: Optional[str] = None
     AWS_S3_ENDPOINT_URL: Optional[str] = None
+
+    ONBOARDING_CLAMAV_HOST: Optional[str] = None
+    ONBOARDING_CLAMAV_PORT: int = 3310
 
     GOOGLE_MAPS_API_KEY: Optional[str] = None
 

@@ -1,67 +1,56 @@
 from datetime import datetime, timezone
+import logging
 import uuid
 import re
 from typing import Optional, List, Dict, Any
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, func, update
 from app.models.merchant import HardwareMerchant
 from app.models.user import User, UserRole
-from app.models.order import Order, OrderItem, OrderStatus
+from app.models.order import Order, OrderItem, OrderStatus, REVENUE_STATUSES
 from app.models.product import Product
 from app.models.category import MaterialCategory
 from app.models.delivery import DeliveryTrip, TripStatus
-from app.models.boq_quote import BoqQuote
+from app.models.boq_quote import BoqAttachment, BoqQuote
 from app.models.deal import Deal
 from app.models.commodity_rate import CommodityRate
 from app.models.audit_log import AuditLog
-from app.schemas.admin import AdminOverviewCompositeResponse
-from app.services.payment_service import payment_service
+from app.models.platform import Dispute
+from app.models.return_receipt import ReturnReceipt
+from app.models.damaged_stock_action import DamagedStockAction
+from app.core.config import settings as app_config
+from app.services import platform_settings as platform_settings_service
+from app.services import promotion_service
+from app.services import promotion_history
+from app.services import order_cancellation
+from app.services.onboarding_documents import document_kinds, merchant_proofs
+from app.schemas.admin import AdminDealSaveRequest, AdminOverviewCompositeResponse
+from app.services.payment_reconciliation import paise, refund_order
+from app.services.cash_reconciliation import COD_PAYMENT_MODE, cash_summary, cash_totals_for_orders
+from app.services.catalog_inventory import archive_product
+from app.services import price_history
+from app.services import stock_history
+from app.services.inventory_integrity import ensure_available_stock_fits, ensure_sku_identity_change_safe
+from app.services.buyer_notifications import record_order_update
+from app.models.payment import PaymentRefund
+from app.models.dispatch import DispatchOffer
+from app.services.dispatch_service import driver_capacity_tons, required_tons
+from app.models.settlement import SettlementEntry
 from app.services.notification_service import notification_service
 
-PLATFORM_SETTINGS_STORE = {
-    "platformCommissionPercent": 5.0,
-    "defaultGstPercent": 18.0,
-    "serviceRadiusKm": 25.0,
-    "autoDispatchEnabled": True,
-    "maintenanceMode": False,
-}
+logger = logging.getLogger(__name__)
 
-COMMUNICATION_TEMPLATES_STORE = [
-    {
-        "templateId": "tmpl_order_confirmation",
-        "name": "Order Confirmation SMS",
-        "channel": "SMS",
-        "subject": None,
-        "bodyText": "MaterialHub: Your order #{orderId} of INR {grandTotal} has been confirmed. Direct merchant delivery assigned.",
-        "isActive": True
-    },
-    {
-        "templateId": "tmpl_driver_dispatch",
-        "name": "Driver Dispatch Notification",
-        "channel": "SMS / Push",
-        "subject": None,
-        "bodyText": "MaterialHub: Commercial vehicle {vehicleReg} dispatched for order #{orderId}. ETA {etaMinutes} mins.",
-        "isActive": True
-    },
-    {
-        "templateId": "tmpl_delivery_otp",
-        "name": "Site Unloading OTP",
-        "channel": "SMS",
-        "subject": None,
-        "bodyText": "Your MaterialHub unloading verification OTP is {otpCode}. Provide this to the driver upon physical cargo verification.",
-        "isActive": True
-    },
-    {
-        "templateId": "tmpl_merchant_alert",
-        "name": "Merchant Order Alert",
-        "channel": "Email / WhatsApp",
-        "subject": "New MaterialHub Wholesale Order",
-        "bodyText": "New contractor order #{orderId} received. Please pack materials and signal driver pickup readiness.",
-        "isActive": True
-    }
-]
+# Process start time, used to report real uptime on the admin overview.
+PROCESS_STARTED_AT = datetime.now(timezone.utc)
 
-DISPUTES_STORE = []
+
+def _format_uptime() -> str:
+    elapsed = datetime.now(timezone.utc) - PROCESS_STARTED_AT
+    days, remainder = divmod(int(elapsed.total_seconds()), 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes = remainder // 60
+    return f"{days}d {hours}h {minutes}m"
 
 
 class AdminService:
@@ -86,12 +75,54 @@ class AdminService:
         boq_res = await db.execute(select(BoqQuote))
         boqs = boq_res.scalars().all()
 
-        total_gmv = sum(o.grand_total for o in orders)
-        commission_rate = PLATFORM_SETTINGS_STORE["platformCommissionPercent"] / 100.0
+        total_gmv = sum(o.grand_total for o in orders if o.status in REVENUE_STATUSES)
+        platform_cfg = await platform_settings_service.get_platform_settings(db)
+        commission_rate = platform_cfg["platformCommissionPercent"] / 100.0
         platform_revenue = total_gmv * commission_rate
         net_settlements = total_gmv - platform_revenue
 
-        total_tonnage = sum(o.total_weight_kg for o in orders) / 1000.0
+        # Tonnage that left the stores today: orders on the road or delivered, updated since midnight.
+        day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        dispatched_today_kg = 0.0
+        for o in orders:
+            if o.status not in (OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED) or not o.updated_at:
+                continue
+            changed_at = o.updated_at if o.updated_at.tzinfo else o.updated_at.replace(tzinfo=timezone.utc)
+            if changed_at >= day_start:
+                dispatched_today_kg += o.total_weight_kg or 0.0
+        total_tonnage = dispatched_today_kg / 1000.0
+
+        # Material sales and weight per category, from the order line items of orders that count as sales.
+        category_titles = {
+            c.id: c.title for c in (await db.execute(select(MaterialCategory))).scalars().all()
+        }
+        breakdown_rows = (await db.execute(
+            select(
+                Product.category,
+                func.sum(OrderItem.subtotal),
+                func.sum(OrderItem.weight_kg * OrderItem.quantity),
+            )
+            .join(Product, Product.id == OrderItem.product_id)
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(Order.status.in_(REVENUE_STATUSES))
+            .group_by(Product.category)
+        )).all()
+        category_sales_total = sum(row[1] or 0.0 for row in breakdown_rows)
+        category_breakdown = sorted(
+            (
+                {
+                    "categoryId": category_id,
+                    "name": category_titles.get(category_id, category_id),
+                    "gmv": round(sales or 0.0, 2),
+                    "share": round((sales or 0.0) / category_sales_total * 100, 1) if category_sales_total else 0.0,
+                    "platformFee": round((sales or 0.0) * commission_rate, 2),
+                    "tonnage": round((weight_kg or 0.0) / 1000.0, 2),
+                }
+                for category_id, sales, weight_kg in breakdown_rows
+            ),
+            key=lambda row: row["gmv"],
+            reverse=True,
+        )
 
         orders_by_status = {
             "pending": 0,
@@ -133,8 +164,7 @@ class AdminService:
                 "walletBalance": m.wallet_balance,
                 "isOnline": m.is_online,
                 "pincode": m.pincode,
-                "gstin": m.gstin,
-                "bankAccount": m.bank_account
+                "gstin": m.gstin
             } for m in merchants
         ]
 
@@ -190,15 +220,17 @@ class AdminService:
             lowStockCount=low_stock_count,
             pendingBoqQuotes=pending_boqs,
             todaysTonnageDispatched=round(total_tonnage, 2),
+            categoryBreakdown=category_breakdown,
             recentOrders=recent_orders_list,
             merchantRoster=merchant_list,
             liveCommodityRates=rate_list,
             systemHealth={
                 "dbStatus": "Operational (SQLAlchemy 2.0 Async Pool)",
-                "activeRadius": f"{PLATFORM_SETTINGS_STORE['serviceRadiusKm']} KM Regional Hub",
-                "uptime": "99.98%",
-                "autoDispatch": "Active" if PLATFORM_SETTINGS_STORE["autoDispatchEnabled"] else "Disabled",
-                "mode": "Live Production"
+                "activeRadius": f"{platform_cfg['serviceRadiusKm']} KM dispatch radius",
+                "commissionPercent": platform_cfg["platformCommissionPercent"],
+                "uptime": _format_uptime(),
+                "autoDispatch": "Active" if platform_cfg["autoDispatchEnabled"] else "Disabled",
+                "mode": app_config.ENVIRONMENT.capitalize()
             },
             failedPaymentsCount=failed_payments
         )
@@ -393,7 +425,7 @@ class AdminService:
         reason: Optional[str],
         admin_id: str
     ) -> bool:
-        res = await db.execute(select(Order).where(Order.id == order_id))
+        res = await db.execute(select(Order).where(Order.id == order_id).with_for_update())
         order = res.scalars().first()
         if not order:
             return False
@@ -404,18 +436,19 @@ class AdminService:
             return False
 
         old_status = order.status.value if hasattr(order.status, "value") else str(order.status)
-        order.status = valid_status
-
-        trip_res = await db.execute(select(DeliveryTrip).where(DeliveryTrip.order_id == order.id))
-        trip = trip_res.scalars().first()
-        if trip:
-            if valid_status == OrderStatus.DELIVERED:
-                trip.status = TripStatus.UNLOADED_COMPLETED
-                trip.completed_at = datetime.now(timezone.utc)
-            elif valid_status == OrderStatus.OUT_FOR_DELIVERY:
-                trip.status = TripStatus.IN_TRANSIT
-            elif valid_status == OrderStatus.PACKING:
-                trip.status = TripStatus.ACCEPTED
+        if valid_status == OrderStatus.CANCELLED:
+            if not await order_cancellation.cancel_order(db, order, "cancelled_by_admin"):
+                raise HTTPException(status_code=409, detail="This order cannot be cancelled here. Paid orders require a refund.")
+        elif valid_status != order.status:
+            if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED, OrderStatus.DELIVERED):
+                raise HTTPException(status_code=409, detail="This order is closed")
+            if order.status != OrderStatus.CONFIRMED or valid_status != OrderStatus.PACKING:
+                raise HTTPException(status_code=409, detail="Use the payment, dispatch, or delivery verification workflow for this status")
+            changed = await db.execute(update(Order).where(Order.id == order.id, Order.status == OrderStatus.CONFIRMED)
+                                       .values(status=OrderStatus.PACKING))
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="The order status changed. Reload this order.")
+            record_order_update(db, order, 'packing')
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -439,21 +472,44 @@ class AdminService:
         reason: Optional[str],
         admin_id: str
     ) -> bool:
-        driver_res = await db.execute(select(User).where(User.id == driver_id))
+        driver_res = await db.execute(select(User).where(User.id == driver_id).with_for_update())
         driver = driver_res.scalars().first()
-        if not driver or driver.role != UserRole.DRIVER:
+        if not driver or driver.role != UserRole.DRIVER or not driver.is_active or not driver.is_verified or not driver.is_online:
             return False
 
+        order = await db.get(Order, order_id, with_for_update=True)
+        if not order or order.status not in (OrderStatus.CONFIRMED, OrderStatus.PACKING):
+            raise HTTPException(status_code=409, detail="This order is not available for reassignment")
+        pending_refund = await db.scalar(select(PaymentRefund.id).where(
+            PaymentRefund.order_id == order.id, PaymentRefund.status.in_(("submitting", "pending")),
+        ).limit(1))
+        if pending_refund:
+            raise HTTPException(status_code=409, detail="This order is awaiting a refund decision")
         trip_res = await db.execute(select(DeliveryTrip).where(DeliveryTrip.order_id == order_id))
         trip = trip_res.scalars().first()
-        if not trip:
+        if not trip or trip.status not in (TripStatus.UNASSIGNED, TripStatus.ASSIGNED, TripStatus.ACCEPTED):
             return False
+
+        busy = await db.scalar(select(DeliveryTrip.id).where(
+            DeliveryTrip.driver_id == driver_id, DeliveryTrip.id != trip.id,
+            DeliveryTrip.status.in_((TripStatus.ASSIGNED, TripStatus.ACCEPTED, TripStatus.ARRIVED_AT_STORE,
+                                     TripStatus.LOADED, TripStatus.IN_TRANSIT, TripStatus.ARRIVED_AT_SITE)),
+        ).limit(1))
+        if busy:
+            raise HTTPException(status_code=409, detail="Driver already has an active trip")
+        capacity = driver_capacity_tons(driver)
+        if capacity is None or capacity < required_tons(trip):
+            raise HTTPException(status_code=409, detail="Driver vehicle capacity is insufficient for this trip")
 
         old_driver_id = trip.driver_id
         trip.driver_id = driver.id
         trip.vehicle_type = driver.vehicle_type or trip.vehicle_type
-        if trip.status == TripStatus.UNASSIGNED:
-            trip.status = TripStatus.ASSIGNED
+        trip.vehicle_reg_number = driver.vehicle_reg_number
+        trip.status = TripStatus.ASSIGNED
+        trip.dispatch_status = "assigned"
+        await db.execute(update(DispatchOffer).where(
+            DispatchOffer.trip_id == trip.id, DispatchOffer.status == "offered",
+        ).values(status="cancelled", responded_at=datetime.now(timezone.utc)))
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -480,6 +536,17 @@ class AdminService:
         query = select(HardwareMerchant).order_by(HardwareMerchant.name)
         res = await db.execute(query)
         merchants = res.scalars().all()
+
+        total_all = len(merchants)
+        total_verified = sum(1 for m in merchants if m.verified)
+        total_pending = sum(1 for m in merchants if not m.verified)
+        total_online = sum(1 for m in merchants if m.is_online)
+        stats = {
+            "total": total_all,
+            "verified": total_verified,
+            "pending": total_pending,
+            "online": total_online
+        }
 
         filtered = []
         for m in merchants:
@@ -514,6 +581,9 @@ class AdminService:
             orders = order_count_res.scalars().all()
             revenue = sum(o.grand_total for o in orders if o.status == OrderStatus.DELIVERED)
 
+            user_res = await db.execute(select(User).where(User.merchant_id == m.id))
+            user = user_res.scalars().first()
+
             out_merchants.append({
                 "id": m.id,
                 "name": m.name,
@@ -532,17 +602,28 @@ class AdminService:
                 "brands": m.brands,
                 "isOnline": m.is_online,
                 "gstin": m.gstin,
-                "bankAccount": m.bank_account,
+                "panNumber": m.pan_number,
+                "tradeLicense": m.trade_license,
                 "walletBalance": m.wallet_balance,
                 "productsCount": prod_count,
                 "ordersCount": len(orders),
                 "totalDeliveredRevenue": round(revenue, 2),
-                "createdAt": m.created_at.isoformat() if m.created_at else None
+                "createdAt": m.created_at.isoformat() if m.created_at else None,
+                "user": {
+                    "id": user.id,
+                    "name": user.name,
+                    "email": user.email,
+                    "phone": user.phone,
+                    "isVerified": user.is_verified,
+                    "isActive": user.is_active,
+                    "createdAt": user.created_at.isoformat() if user.created_at else None
+                } if user else None
             })
 
         return {
             "merchants": out_merchants,
             "totalCount": total_count,
+            "stats": stats,
             "page": page,
             "limit": limit
         }
@@ -559,6 +640,10 @@ class AdminService:
 
         order_res = await db.execute(select(Order).where(Order.merchant_id == m.id).order_by(desc(Order.created_at)))
         orders = order_res.scalars().all()
+
+        user_res = await db.execute(select(User).where(User.merchant_id == m.id))
+        user = user_res.scalars().first()
+        proofs = merchant_proofs(m, user)
 
         return {
             "id": m.id,
@@ -578,9 +663,21 @@ class AdminService:
             "brands": m.brands,
             "isOnline": m.is_online,
             "gstin": m.gstin,
-            "bankAccount": m.bank_account,
+            "panNumber": m.pan_number,
+            "tradeLicense": m.trade_license,
+            "proofKinds": document_kinds(proofs),
+            "bankAccount": f"•••• {m.bank_account[-4:]}" if m.bank_account else None,
             "walletBalance": m.wallet_balance,
             "createdAt": m.created_at.isoformat() if m.created_at else None,
+            "user": {
+                "id": user.id,
+                "name": user.name,
+                "email": user.email,
+                "phone": user.phone,
+                "isVerified": user.is_verified,
+                "isActive": user.is_active,
+                "createdAt": user.created_at.isoformat() if user.created_at else None
+            } if user else None,
             "products": [
                 {
                     "id": p.id,
@@ -723,6 +820,9 @@ class AdminService:
         start_idx = (page - 1) * limit
         paged = filtered[start_idx : start_idx + limit]
 
+        merch_res = await db.execute(select(HardwareMerchant))
+        merch_dict = {m.id: {"name": m.name, "address": m.address} for m in merch_res.scalars().all()}
+
         out_items = [
             {
                 "id": p.id,
@@ -738,7 +838,9 @@ class AdminService:
                 "gauge": p.gauge,
                 "weightKg": p.weight_kg,
                 "stockQty": p.stock_qty,
-                "merchantId": p.merchant_id,
+                "merchantId": p.merchant_id or "merchant_materialhub_direct",
+                "merchantName": merch_dict.get(p.merchant_id, {}).get("name", "MaterialHub Direct Central Depot"),
+                "merchantAddress": merch_dict.get(p.merchant_id, {}).get("address", "NH-66 Bypass, Central Wholesale Yard, Kochi"),
                 "status": p.status or "approved",
                 "rejectionReason": p.rejection_reason,
                 "createdAt": p.created_at.isoformat() if p.created_at else None
@@ -758,6 +860,9 @@ class AdminService:
         data: Dict[str, Any],
         admin_id: str
     ) -> Dict[str, Any]:
+        merchant_id = data.get("merchant_id")
+        if not merchant_id or merchant_id == 'merchant_materialhub_direct' or not await db.get(HardwareMerchant, merchant_id):
+            raise HTTPException(status_code=422, detail="Select an existing fulfillment merchant before creating a material SKU")
         new_id = f"prod_{uuid.uuid4().hex[:8]}"
         prod = Product(
             id=new_id,
@@ -773,9 +878,14 @@ class AdminService:
             gauge=data.get("gauge"),
             weight_kg=float(data.get("weight_kg", 50.0)),
             stock_qty=int(data.get("stock_qty", 500)),
-            merchant_id=data.get("merchant_id")
+            merchant_id=merchant_id,
+            status="approved"
         )
         db.add(prod)
+        await db.flush()
+        price_history.record_initial(db, prod, admin_id)
+        stock_history.record(db, product_id=prod.id, merchant_id=prod.merchant_id, unit=prod.unit,
+                             kind='initial', before=None, after=prod.stock_qty, actor_id=admin_id, actor_role='admin')
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -798,14 +908,35 @@ class AdminService:
         data: Dict[str, Any],
         admin_id: str
     ) -> bool:
-        res = await db.execute(select(Product).where(Product.id == product_id))
+        await db.execute(update(Product).where(Product.id == product_id).values(id=Product.id))
+        res = await db.execute(select(Product).where(Product.id == product_id).with_for_update())
         prod = res.scalars().first()
         if not prod:
             return False
 
+        await ensure_sku_identity_change_safe(db, prod, data)
+        if data.get('merchant_id') not in (None, prod.merchant_id) and not await db.get(HardwareMerchant, data['merchant_id']):
+            raise HTTPException(status_code=422, detail='Select an existing fulfillment merchant')
+        if data.get('stock_qty') is not None:
+            await ensure_available_stock_fits(db, prod.id, data['stock_qty'])
+
+        old_stock = prod.stock_qty
+        identity_changed = data.get('merchant_id') not in (None, prod.merchant_id) or data.get('unit') not in (None, prod.unit)
+
+        if data.get("merchant_id") not in (None, prod.merchant_id) or data.get("unit") not in (None, prod.unit):
+            await promotion_history.withdraw_product_deals(db, prod.id, admin_id, 'product_changed')
+
+        if data.get('price') is not None:
+            await price_history.record_change(db, prod, data['price'], admin_id)
         for k, v in data.items():
             if v is not None and hasattr(prod, k):
                 setattr(prod, k, v)
+
+        if identity_changed or old_stock != prod.stock_qty:
+            stock_history.record(db, product_id=prod.id, merchant_id=prod.merchant_id, unit=prod.unit,
+                                 kind='identity_changed' if identity_changed else 'admin_edit',
+                                 before=None if identity_changed else old_stock, after=prod.stock_qty,
+                                 actor_id=admin_id, actor_role='admin')
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -832,15 +963,15 @@ class AdminService:
         if not prod:
             return False
 
-        await db.delete(prod)
+        await archive_product(db, prod, admin_id)
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
-            action="catalog.admin_delete_product",
+            action="catalog.admin_archive_product",
             actor_id=admin_id,
             actor_role="admin",
             target_type="product",
             target_id=product_id,
-            changes={"deleted": True},
+            changes={"status": "archived"},
             status="success"
         )
         db.add(audit_entry)
@@ -1051,13 +1182,19 @@ class AdminService:
     @staticmethod
     async def list_verification_queue(db: AsyncSession, role: str, status: str) -> Dict[str, Any]:
         user_role = UserRole.VENDOR if role == "vendor" else UserRole.DRIVER
-        res = await db.execute(select(User).where(User.role == user_role, User.is_verified.is_(False)))
-        users = res.scalars().all()
+        if status == "approved":
+            res = await db.execute(select(User).where(User.role == user_role, User.is_verified == True))  # noqa: E712
+            users = res.scalars().all()
+        else:
+            res = await db.execute(select(User).where(User.role == user_role, User.is_verified == False))  # noqa: E712
+            users = res.scalars().all()
 
         items = []
         for user in users:
             is_rejected = bool(user.verification_reason)
-            if (status == "rejected") != is_rejected:
+            if status == "approved":
+                pass
+            elif (status == "rejected") != is_rejected:
                 continue
             item = {
                 "userId": user.id,
@@ -1066,11 +1203,16 @@ class AdminService:
                 "phone": user.phone,
                 "submittedAt": user.created_at.isoformat() if user.created_at else None,
                 "reason": user.verification_reason,
-                "proofDocuments": user.proof_documents or {},
+                "isVerified": user.is_verified,
+                "proofKinds": document_kinds(user.proof_documents),
             }
             if user_role == UserRole.VENDOR:
-                store = (await db.execute(select(HardwareMerchant).where(HardwareMerchant.id == user.merchant_id))).scalars().first()
+                store = None
+                if user.merchant_id:
+                    store_res = await db.execute(select(HardwareMerchant).where(HardwareMerchant.id == user.merchant_id))
+                    store = store_res.scalars().first()
                 item.update({
+                    "merchantId": store.id if store else None,
                     "storeName": store.name if store else None,
                     "address": store.address if store else None,
                     "pincode": store.pincode if store else None,
@@ -1079,7 +1221,9 @@ class AdminService:
                     "tradeLicense": store.trade_license if store else None,
                     "minOrderValue": store.min_order_value if store else None,
                     "mainCategory": store.main_category if store else None,
-                    "proofDocuments": (store.proof_documents if store and store.proof_documents else user.proof_documents) or {},
+                    "isOnline": store.is_online if store else False,
+                    "walletBalance": store.wallet_balance if store else 0.0,
+                    "proofKinds": document_kinds(merchant_proofs(store, user)),
                 })
             else:
                 item.update({
@@ -1087,6 +1231,7 @@ class AdminService:
                     "vehicleRegNumber": user.vehicle_reg_number,
                     "payloadCapacityTons": user.payload_capacity_tons,
                     "licenseNumber": user.driver_license,
+                    "isOnline": user.is_online,
                 })
             items.append(item)
         return {"items": items, "count": len(items)}
@@ -1098,7 +1243,7 @@ class AdminService:
         approve: bool,
         reason: Optional[str],
         admin_id: str
-    ) -> None:
+    ) -> Optional[bool]:
         user = (await db.execute(select(User).where(User.id == user_id))).scalars().first()
         if user is None or user.role not in (UserRole.VENDOR, UserRole.DRIVER):
             raise LookupError("Applicant not found")
@@ -1124,6 +1269,7 @@ class AdminService:
         ))
         await db.commit()
 
+        email_sent = None
         if approve and user.email:
             role_label = "Merchant Partner Store" if user.role == UserRole.VENDOR else "Commercial Carrier Driver"
             email_subject = "MaterialHub Account Approved - Welcome to the Platform"
@@ -1139,14 +1285,16 @@ class AdminService:
 <p style="color: #64748b; font-size: 13px; margin-top: 24px;">Thank you for partnering with MaterialHub.</p>
 </div>"""
             try:
-                await notification_service.send_email(
+                email_sent = await notification_service.send_email(
                     to_email=user.email,
                     subject=email_subject,
                     html_content=email_body,
                     plain_text_content=f"Congratulations {user.name}! Your MaterialHub {role_label} account has been approved. You can now log in."
                 )
             except Exception:
-                pass
+                email_sent = False
+                # The decision is already saved; a failed email must not undo it, but it must be visible.
+                logger.exception("Could not send the verification decision email to user_id=%s", user.id)
         elif not approve and user.email:
             role_label = "Merchant Partner Store" if user.role == UserRole.VENDOR else "Commercial Carrier Driver"
             email_subject = "MaterialHub Application Status Update"
@@ -1160,14 +1308,18 @@ class AdminService:
 <p style="color: #334155; font-size: 14px; line-height: 1.6;">Please contact MaterialHub operations support if you would like to resubmit updated documents.</p>
 </div>"""
             try:
-                await notification_service.send_email(
+                email_sent = await notification_service.send_email(
                     to_email=user.email,
                     subject=email_subject,
                     html_content=email_body,
                     plain_text_content=f"Hello {user.name}, your MaterialHub {role_label} application was not approved. Reason: {reason}."
                 )
             except Exception:
-                pass
+                email_sent = False
+                # The decision is already saved; a failed email must not undo it, but it must be visible.
+                logger.exception("Could not send the verification decision email to user_id=%s", user.id)
+
+        return email_sent
 
     @staticmethod
     async def toggle_user_status(
@@ -1344,9 +1496,8 @@ class AdminService:
             return False
 
         old_status = trip.status.value if hasattr(trip.status, "value") else str(trip.status)
-        trip.status = valid_status
-        if valid_status == TripStatus.UNLOADED_COMPLETED:
-            trip.completed_at = datetime.now(timezone.utc)
+        if valid_status != trip.status:
+            raise HTTPException(status_code=409, detail="Use driver reassignment, the driver workflow, or order cancellation to change trip status")
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1372,6 +1523,7 @@ class AdminService:
     ) -> Dict[str, Any]:
         res = await db.execute(select(Order).order_by(desc(Order.created_at)))
         orders = res.scalars().all()
+        cod_totals = await cash_totals_for_orders(db, [order.id for order in orders if order.payment_mode == COD_PAYMENT_MODE])
 
         filtered = []
         for o in orders:
@@ -1379,6 +1531,12 @@ class AdminService:
             is_refunded = order_status == "refunded"
             is_paid = o.paid_at is not None or o.payment_id is not None
             payment_status = "Refunded" if is_refunded else ("Captured" if is_paid else "Pending")
+            if o.payment_mode == COD_PAYMENT_MODE:
+                cash_status = cash_summary(o, cod_totals.get(o.id, {}))["status"]
+                payment_status = {
+                    "cancelled": "Cancelled", "reconciled": "Cash reconciled", "awaiting_remittance": "Cash held by driver",
+                    "partially_collected": "Cash short", "awaiting_collection": "Pending",
+                }[cash_status]
 
             if status and status != "all":
                 if status.lower() != payment_status.lower():
@@ -1398,31 +1556,47 @@ class AdminService:
         start_idx = (page - 1) * limit
         paged = filtered[start_idx : start_idx + limit]
 
+        booked = {}
+        for order_id, commission, vendor in await db.execute(select(
+            SettlementEntry.order_id, func.sum(SettlementEntry.commission_paise), func.sum(SettlementEntry.vendor_paise),
+        ).where(SettlementEntry.order_id.in_([order.id for order, _ in paged])).group_by(SettlementEntry.order_id)):
+            booked[order_id] = (int(commission), int(vendor))
         out_list = []
         for o, p_status in paged:
+            refund_rows = list(await db.scalars(select(PaymentRefund).where(PaymentRefund.order_id == o.id)))
+            refunded = sum(row.amount for row in refund_rows if row.status == "processed")
+            reserved = sum(row.amount for row in refund_rows if row.status in ("pending", "submitting"))
+            remaining = max(0, paise(o.grand_total) - refunded - reserved) if o.payment_id and p_status != "Refunded" else 0
             user_res = await db.execute(select(User).where(User.id == o.user_id))
             user = user_res.scalars().first()
 
             merch_res = await db.execute(select(HardwareMerchant).where(HardwareMerchant.id == o.merchant_id))
             merchant = merch_res.scalars().first()
 
-            commission = o.grand_total * (PLATFORM_SETTINGS_STORE["platformCommissionPercent"] / 100.0)
-            net_settlement = o.grand_total - commission
+            commission, net_settlement = booked.get(o.id, (0, 0))
 
             out_list.append({
                 "orderId": o.id,
                 "invoiceNumber": o.invoice_number,
-                "paymentId": o.payment_id or f"pay_sim_{o.id}",
-                "paymentOrderId": o.payment_order_id or f"order_sim_{o.id}",
+                "paymentId": o.payment_id,
+                "paymentOrderId": o.payment_order_id,
+                "refundedAmount": refunded / 100,
+                "pendingRefundAmount": reserved / 100,
+                "refundableAmount": remaining / 100,
+                "refundsAwaitingSubmission": [
+                    {"key": row.request_key, "amount": row.amount / 100} for row in refund_rows
+                    if row.status == "submitting" and row.dispute_id is None
+                ],
                 "paymentMode": o.payment_mode,
                 "paymentStatus": p_status,
+                "cash": cash_summary(o, cod_totals.get(o.id, {})) if o.payment_mode == COD_PAYMENT_MODE else None,
                 "orderStatus": o.status.value if hasattr(o.status, "value") else str(o.status),
                 "grandTotal": o.grand_total,
                 "itemsTotal": o.items_total,
                 "deliveryFee": o.delivery_fee,
                 "gstAmount": o.gst_amount,
-                "platformFee": round(commission, 2),
-                "netSettlement": round(net_settlement, 2),
+                "platformFee": commission / 100,
+                "netSettlement": net_settlement / 100,
                 "buyerName": user.name if user else "Contractor",
                 "merchantName": merchant.name if merchant else "Merchant Store",
                 "paidAt": o.paid_at.isoformat() if o.paid_at else None,
@@ -1438,55 +1612,17 @@ class AdminService:
 
     @staticmethod
     async def process_refund(
-        db: AsyncSession,
-        order_id: str,
-        amount: Optional[float],
-        reason: str,
-        admin_id: str
-    ) -> bool:
-        res = await db.execute(select(Order).where(Order.id == order_id))
-        order = res.scalars().first()
+        db: AsyncSession, order_id: str, amount: Optional[float], reason: str, admin_id: str,
+        request_key: str | None = None,
+    ) -> Optional[Dict[str, Any]]:
+        order = await db.get(Order, order_id)
         if not order:
-            return False
-
-        if not order.payment_id:
-            raise ValueError("Order has no captured payment to refund")
-        if order.status == OrderStatus.REFUNDED:
-            raise ValueError("Order has already been refunded")
-
-        paid_rupees = round(order.grand_total, 2)
-        refund_rupees = paid_rupees if amount is None else round(float(amount), 2)
-        if refund_rupees <= 0 or refund_rupees > paid_rupees:
-            raise ValueError(f"Refund amount must be between 0.01 and {paid_rupees}")
-
-        is_full_refund = refund_rupees == paid_rupees
-        refund = await payment_service.refund_payment(
-            razorpay_payment_id=order.payment_id,
-            amount=int(round(refund_rupees * 100)),
-            context={"reason": reason, "orderId": order.id}
-        )
-
-        if is_full_refund:
-            order.status = OrderStatus.REFUNDED
-
-        audit_entry = AuditLog(
-            id=str(uuid.uuid4()),
-            action="finance.admin_refund_processed",
-            actor_id=admin_id,
-            actor_role="admin",
-            target_type="order",
-            target_id=order.id,
-            changes={
-                "refundAmount": refund_rupees,
-                "refundId": refund.get("id"),
-                "reason": reason,
-                "orderStatus": order.status.value
-            },
-            status="success"
-        )
-        db.add(audit_entry)
-        await db.commit()
-        return True
+            return None
+        refund = await refund_order(db, order, paise(amount) if amount is not None else None, request_key, admin_id, reason)
+        return {
+            "orderId": order_id, "refundId": refund.provider_id or refund.id,
+            "amount": refund.amount / 100, "status": refund.status,
+        }
 
     @staticmethod
     async def get_boq_quotes(
@@ -1507,6 +1643,9 @@ class AdminService:
         total_count = len(filtered)
         start_idx = (page - 1) * limit
         paged = filtered[start_idx : start_idx + limit]
+        with_attachment = set(await db.scalars(select(BoqAttachment.quote_id).where(
+            BoqAttachment.quote_id.in_([quote.id for quote in paged]),
+        )))
 
         out_list = []
         for q in paged:
@@ -1518,10 +1657,11 @@ class AdminService:
                 "projectName": q.project_name,
                 "deliveryPincode": q.delivery_pincode,
                 "siteAddress": q.site_address,
-                "fileUrl": q.file_url,
+                "hasAttachment": q.id in with_attachment,
                 "rawMaterialsText": q.raw_materials_text,
                 "parsedItems": q.parsed_items or [],
                 "estimatedTotal": q.estimated_total,
+                "acceptedBidId": q.accepted_bid_id,
                 "status": q.status,
                 "buyer": {
                     "id": user.id if user else q.user_id,
@@ -1547,12 +1687,15 @@ class AdminService:
         estimated_total: Optional[float],
         admin_id: str
     ) -> bool:
+        await db.execute(update(BoqQuote).where(BoqQuote.id == quote_id).values(id=BoqQuote.id))
         res = await db.execute(select(BoqQuote).where(BoqQuote.id == quote_id))
         quote = res.scalars().first()
         if not quote:
             return False
 
         old_status = quote.status
+        if quote.accepted_bid_id:
+            raise HTTPException(status_code=409, detail="This request already has a buyer-accepted bid")
         quote.status = new_status
         if estimated_total is not None:
             quote.estimated_total = estimated_total
@@ -1624,61 +1767,46 @@ class AdminService:
 
     @staticmethod
     async def get_deals(db: AsyncSession) -> List[Dict[str, Any]]:
-        res = await db.execute(select(Deal))
-        deals = res.scalars().all()
+        rows = await db.execute(
+            select(Deal, Product).outerjoin(Product, Deal.product_id == Product.id)
+            .order_by(Deal.created_at.desc(), Deal.id)
+        )
+        active_ids = {deal.id for deal, _ in await promotion_service.get_active_promotions(db)}
         return [
-            {
-                "id": d.id,
-                "material": d.material,
-                "brand": d.brand,
-                "image": d.image,
-                "originalRate": d.original_rate,
-                "dealRate": d.deal_rate,
-                "unit": d.unit,
-                "discountPct": d.discount_pct,
-                "minOrder": d.min_order,
-                "badge": d.badge,
-                "badgeColor": d.badge_color,
-                "expiresInSeconds": d.expires_in_seconds,
-                "status": d.status,
-                "createdAt": d.created_at.isoformat() if d.created_at else None
-            } for d in deals
+            {**promotion_service.serialize_promotion(deal, product), "active": deal.id in active_ids}
+            for deal, product in rows
         ]
 
     @staticmethod
     async def save_deal(
         db: AsyncSession,
-        data: Dict[str, Any],
+        req: AdminDealSaveRequest,
         admin_id: str
     ) -> bool:
-        deal_id = data.get("id")
-        deal = None
-        if deal_id:
-            res = await db.execute(select(Deal).where(Deal.id == deal_id))
-            deal = res.scalars().first()
-
-        if deal:
-            for k, v in data.items():
-                if v is not None and hasattr(deal, k):
-                    setattr(deal, k, v)
+        if req.id:
+            deal = await db.get(Deal, req.id, with_for_update=True)
+            if deal is None:
+                raise HTTPException(status_code=404, detail="Promotion not found")
+            await promotion_history.observe_legacy(db, deal, admin_id)
         else:
-            deal_id = deal_id or f"deal_{uuid.uuid4().hex[:8]}"
-            deal = Deal(
-                id=deal_id,
-                material=data["material"],
-                brand=data["brand"],
-                image=data["image"],
-                original_rate=float(data["original_rate"]),
-                deal_rate=float(data["deal_rate"]),
-                unit=data["unit"],
-                discount_pct=int(data.get("discount_pct", 10)),
-                min_order=data.get("min_order", "100 Bags Min."),
-                badge=data.get("badge", "Flash Deal"),
-                badge_color=data.get("badge_color", "bg-[#FF6500]"),
-                expires_in_seconds=int(data.get("expires_in_seconds", 18000)),
-                status=data.get("status") or "approved"
-            )
+            deal = Deal(id=f"deal_{uuid.uuid4().hex[:8]}", status="approved", badge="Flash Deal")
             db.add(deal)
+
+        terms = (req.productId, req.dealRate, req.minQuantity, req.expiresAt)
+        if not req.id or any(term is not None for term in terms) or req.status == "approved":
+            product_id = req.productId or deal.product_id
+            rate = req.dealRate if req.dealRate is not None else deal.deal_rate
+            minimum = req.minQuantity if req.minQuantity is not None else deal.min_quantity
+            expires = req.expiresAt or deal.expires_at
+            if product_id is None or rate is None or minimum is None or expires is None:
+                raise HTTPException(status_code=422, detail="Select a material SKU and supply a rate, minimum quantity, and expiry")
+            product = await promotion_service.get_promotion_product(db, product_id)
+            promotion_service.set_promotion_terms(deal, product, rate, minimum, expires)
+
+        if req.status:
+            deal.status = req.status
+
+        promotion_history.record(db, deal, admin_id, 'updated' if req.id else 'created')
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1686,8 +1814,8 @@ class AdminService:
             actor_id=admin_id,
             actor_role="admin",
             target_type="deal",
-            target_id=deal_id,
-            changes=data,
+            target_id=deal.id,
+            changes=req.model_dump(mode="json", exclude_none=True),
             status="success"
         )
         db.add(audit_entry)
@@ -1705,6 +1833,8 @@ class AdminService:
         if not deal:
             return False
 
+        await promotion_history.observe_legacy(db, deal, admin_id)
+        promotion_history.record(db, deal, admin_id, 'deleted')
         await db.delete(deal)
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1721,8 +1851,67 @@ class AdminService:
         return True
 
     @staticmethod
-    async def get_disputes() -> List[Dict[str, Any]]:
-        return DISPUTES_STORE
+    async def get_disputes(db: AsyncSession) -> List[Dict[str, Any]]:
+        res = await db.execute(select(Dispute).order_by(desc(Dispute.created_at)))
+        disputes = res.scalars().all()
+        refunds = await db.scalars(select(PaymentRefund).where(
+            PaymentRefund.dispute_id.in_([dispute.id for dispute in disputes]),
+        ).order_by(PaymentRefund.created_at.desc()))
+        refund_by_dispute = {}
+        for refund in refunds:
+            refund_by_dispute.setdefault(refund.dispute_id, refund)
+
+        receipts = (await db.scalars(select(ReturnReceipt).where(
+            ReturnReceipt.dispute_id.in_([dispute.id for dispute in disputes]),
+        ).order_by(ReturnReceipt.created_at))).all()
+        receipts_by_dispute = {}
+        for receipt in receipts:
+            receipts_by_dispute.setdefault(receipt.dispute_id, []).append(receipt)
+        damage_actions = (await db.scalars(select(DamagedStockAction).where(
+            DamagedStockAction.receipt_id.in_([receipt.id for receipt in receipts]),
+        ).order_by(DamagedStockAction.created_at))).all()
+        actions_by_receipt = {}
+        for action in damage_actions:
+            actions_by_receipt.setdefault(action.receipt_id, []).append(action)
+        completed_orders = set((await db.scalars(select(DeliveryTrip.order_id).where(
+            DeliveryTrip.order_id.in_([dispute.order_id for dispute in disputes]),
+            DeliveryTrip.status == TripStatus.UNLOADED_COMPLETED,
+        ))).all())
+
+        out = []
+        for d in disputes:
+            order = await db.get(Order, d.order_id)
+            buyer = await db.get(User, d.raised_by)
+            merchant = await db.get(HardwareMerchant, order.merchant_id) if order else None
+            refund = refund_by_dispute.get(d.id)
+            received = receipts_by_dispute.get(d.id, [])
+            out.append({
+                "id": d.id,
+                "orderId": d.order_id,
+                "buyerName": buyer.name if buyer else None,
+                "merchantName": merchant.name if merchant else None,
+                "issueType": d.issue_type,
+                "description": d.description,
+                "claimedItems": d.claimed_items or [],
+                "returnReceipts": [{"id": r.id, "orderItemId": r.order_item_id, "quantity": r.quantity,
+                                    "unit": r.unit, "disposition": r.disposition, "note": r.note,
+                                    "damageActions": [{"id": a.id, "quantity": a.quantity, "action": a.action,
+                                                       "note": a.note, "createdAt": a.created_at.isoformat()}
+                                                      for a in actions_by_receipt.get(r.id, [])],
+                                    "createdAt": r.created_at.isoformat()} for r in received],
+                "canRecordReturn": bool(order and order.status in (OrderStatus.DELIVERED, OrderStatus.REFUNDED)
+                                        and order.id in completed_orders and d.status in ('open', 'under_investigation', 'resolved_refund')),
+                "status": d.status,
+                "resolutionNotes": d.resolution_notes,
+                "canRequestRefund": bool(order and order.payment_id and order.status != OrderStatus.OUT_FOR_DELIVERY
+                                         and d.status in ("open", "under_investigation")),
+                "refund": {
+                    "id": refund.id, "reference": refund.provider_id or refund.id, "status": refund.status, "amountPaise": refund.amount,
+                    "retryKey": refund.request_key if refund.status == "submitting" else None,
+                } if refund else None,
+                "createdAt": d.created_at.isoformat() if d.created_at else None,
+            })
+        return out
 
     @staticmethod
     async def update_dispute(
@@ -1732,11 +1921,29 @@ class AdminService:
         resolution_notes: str,
         admin_id: str
     ) -> bool:
-        target = next((d for d in DISPUTES_STORE if d["id"] == dispute_id), None)
+        target = await db.get(Dispute, dispute_id)
         if not target:
             return False
-        target["status"] = status
-        target["resolutionNotes"] = resolution_notes
+        await db.execute(update(Order).where(Order.id == target.order_id).values(id=Order.id))
+        await db.refresh(target)
+        if target.status not in ("open", "under_investigation"):
+            raise HTTPException(status_code=409, detail="This dispute is already closed")
+        if status == "resolved_merchant_credit":
+            raise HTTPException(status_code=409, detail="Merchant credit cannot be issued through this workflow")
+        refund_statuses = set(await db.scalars(select(PaymentRefund.status).where(PaymentRefund.dispute_id == dispute_id)))
+        if status == 'resolved':
+            if target.issue_type != 'late_delivery' or target.claimed_items:
+                raise HTTPException(status_code=409, detail='Only a delivery-delay report without material claims can be closed this way')
+            if len(resolution_notes.strip()) < 10:
+                raise HTTPException(status_code=422, detail='Describe how the delay was resolved')
+            if refund_statuses.intersection(('submitting', 'pending', 'processed')):
+                raise HTTPException(status_code=409, detail='This case has a pending or processed refund')
+        if status == "resolved_refund" and "processed" not in refund_statuses:
+            raise HTTPException(status_code=409, detail="Process this dispute's refund before closing it as refunded")
+        if status == "dismissed" and refund_statuses.intersection(("submitting", "pending", "processed")):
+            raise HTTPException(status_code=409, detail="This dispute has a pending or processed refund")
+        target.status = status
+        target.resolution_notes = resolution_notes
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1753,8 +1960,8 @@ class AdminService:
         return True
 
     @staticmethod
-    async def get_notification_templates() -> List[Dict[str, Any]]:
-        return COMMUNICATION_TEMPLATES_STORE
+    async def get_notification_templates(db: AsyncSession) -> List[Dict[str, Any]]:
+        return await platform_settings_service.list_templates(db)
 
     @staticmethod
     async def update_notification_template(
@@ -1765,13 +1972,13 @@ class AdminService:
         is_active: bool,
         admin_id: str
     ) -> bool:
-        tmpl = next((t for t in COMMUNICATION_TEMPLATES_STORE if t["templateId"] == template_id), None)
+        tmpl = await platform_settings_service.get_template(db, template_id)
         if not tmpl:
             return False
         if subject is not None:
-            tmpl["subject"] = subject
-        tmpl["bodyText"] = body_text
-        tmpl["isActive"] = is_active
+            tmpl.subject = subject
+        tmpl.body_text = body_text
+        tmpl.is_active = is_active
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1788,8 +1995,8 @@ class AdminService:
         return True
 
     @staticmethod
-    async def get_settings() -> Dict[str, Any]:
-        return PLATFORM_SETTINGS_STORE
+    async def get_settings(db: AsyncSession) -> Dict[str, Any]:
+        return await platform_settings_service.get_platform_settings(db)
 
     @staticmethod
     async def update_settings(
@@ -1797,9 +2004,9 @@ class AdminService:
         data: Dict[str, Any],
         admin_id: str
     ) -> Dict[str, Any]:
-        for k, v in data.items():
-            if v is not None and k in PLATFORM_SETTINGS_STORE:
-                PLATFORM_SETTINGS_STORE[k] = v
+        before = await platform_settings_service.get_platform_settings(db)
+        saved = await platform_settings_service.save_platform_settings(db, data)
+        changed = {k: {"from": before[k], "to": saved[k]} for k in saved if before[k] != saved[k]}
 
         audit_entry = AuditLog(
             id=str(uuid.uuid4()),
@@ -1808,12 +2015,12 @@ class AdminService:
             actor_role="admin",
             target_type="platform_settings",
             target_id="global_settings",
-            changes=data,
+            changes=changed,
             status="success"
         )
         db.add(audit_entry)
         await db.commit()
-        return PLATFORM_SETTINGS_STORE
+        return saved
 
     @staticmethod
     async def get_audit_logs(

@@ -1,39 +1,27 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { Suspense } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAppContext } from '../../context/AppContext';
 import { LiveTrackingPage } from '../../components/buyer/LiveTrackingPage';
-import { NoStoreSelected } from '../../components/buyer/NoStoreSelected';
+import { RequireBuyer } from '../../components/buyer/RequireBuyer';
+
+function TrackingContent() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const { placedOrderId } = useAppContext();
+  const orderId = params.get('orderId') || placedOrderId;
+  if (!orderId) return <div className="mx-auto p-8">Choose an order from <Link className="underline" href="/profile">your order history</Link>.</div>;
+
+  return <LiveTrackingPage
+    key={orderId}
+    orderId={orderId}
+    onBackToSuccess={() => router.push(`/order-success?orderId=${encodeURIComponent(orderId)}`)}
+    onReturnHome={() => router.push('/profile')}
+  />;
+}
 
 export default function TrackingPage() {
-  const router = useRouter();
-  const {
-    placedOrderId,
-    selectedMerchant,
-    selectedVehicle,
-    location,
-    handleResetToHome,
-  } = useAppContext();
-
-  const merchant = selectedMerchant;
-
-  if (!merchant || !placedOrderId) {
-    return <NoStoreSelected message="No active order to track." />;
-  }
-
-  const handleReturnHome = () => {
-    handleResetToHome();
-    router.push('/');
-  };
-
-  return (
-    <LiveTrackingPage
-      orderId={placedOrderId}
-      merchant={merchant}
-      vehicle={selectedVehicle}
-      location={location}
-      onBackToSuccess={() => router.push('/order-success')}
-      onReturnHome={handleReturnHome}
-    />
-  );
+  return <RequireBuyer><Suspense fallback={<p className="p-8">Loading order tracking…</p>}><TrackingContent /></Suspense></RequireBuyer>;
 }

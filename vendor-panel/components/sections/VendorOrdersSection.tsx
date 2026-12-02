@@ -104,7 +104,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
     if (s === 'packing') {
       return (
         <span className="text-xs font-medium text-[#FF6500]">
-          Depot Packing
+          Orders to Pack
         </span>
       );
     }
@@ -179,7 +179,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
               <tr>
                 <th className="py-3 px-4">Order ID & Date</th>
                 <th className="py-3 px-4">Buyer & Site Destination</th>
-                <th className="py-3 px-4">SKUs / Items</th>
+                <th className="py-3 px-4">Items</th>
                 <th className="py-3 px-4">Est. Weight</th>
                 <th className="py-3 px-4">Gross Total</th>
                 <th className="py-3 px-4">Status</th>
@@ -308,7 +308,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
           isOpen={!!selectedOrder}
           onClose={() => setSelectedOrder(null)}
           title={`Order #${(selectedOrder.id || selectedOrder.orderId || '').slice(0, 8).toUpperCase()}`}
-          subtitle="Contractor pick list, site specifications, and dispatch authorization"
+          subtitle="Review the materials and delivery details for this order"
           maxWidth="2xl"
           footer={
             <div className="flex items-center justify-between w-full">
@@ -370,7 +370,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-200/80">
                     <tr>
-                      <th className="py-2.5 px-3">Material SKU / Description</th>
+                      <th className="py-2.5 px-3">Material</th>
                       <th className="py-2.5 px-3 text-right">Quantity</th>
                       <th className="py-2.5 px-3 text-right">Unit Price</th>
                       <th className="py-2.5 px-3 text-right">Total</th>
@@ -381,7 +381,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
                       <tr key={idx} className="hover:bg-slate-50/50">
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-slate-900">{item.title}</div>
-                          <div className="text-[11px] text-slate-400">SKU: {item.sku || `MAT-${idx + 1}`}</div>
+                          <div className="text-[11px] text-slate-400">Product ID: {item.sku || `MAT-${idx + 1}`}</div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-medium">
                           {item.quantity} {item.unit}
@@ -403,7 +403,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
               <div>
                 <span className="text-slate-500 font-medium">Payment Mode: </span>
                 <span className="font-medium text-slate-900">
-                  {selectedOrder.paymentMethod || 'Razorpay Escrow (Paid)'}
+                  {selectedOrder.paymentMethod || 'Not available'}
                 </span>
               </div>
               <div className="text-right">
@@ -422,7 +422,7 @@ export const VendorOrdersSection: React.FC<VendorOrdersSectionProps> = ({
           isOpen={!!rejectModalOrder}
           onClose={() => setRejectModalOrder(null)}
           title="Reject Order Confirmation"
-          subtitle="Rejection triggers buyer notification and releases platform escrow hold"
+          subtitle="Give a reason for rejecting this order"
           maxWidth="md"
           footer={
             <div className="flex items-center justify-end gap-2 w-full">

@@ -52,11 +52,11 @@ export const Button: React.FC<ButtonProps> = ({
       case 'sm':
         return 'px-3.5 py-1.5 text-xs rounded-xl gap-2 h-8';
       case 'md':
-        return 'px-4 py-2 text-xs rounded-xl gap-2 h-9 sm:h-10';
+        return 'px-4 py-2 text-xs rounded-xl gap-2 h-11';
       case 'lg':
         return 'px-5 py-2.5 text-xs rounded-xl gap-2.5 h-11';
       default:
-        return 'px-4 py-2 text-xs rounded-xl gap-2 h-9 sm:h-10';
+        return 'px-4 py-2 text-xs rounded-xl gap-2 h-11';
     }
   };
 

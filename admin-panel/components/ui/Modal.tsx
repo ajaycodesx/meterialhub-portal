@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import { FaXmark } from 'react-icons/fa6';
 
-export type ModalMaxWidth = 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+export type ModalMaxWidth = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -61,6 +61,12 @@ export const Modal: React.FC<ModalProps> = ({
         return 'max-w-xl';
       case '2xl':
         return 'max-w-2xl';
+      case '3xl':
+        return 'max-w-3xl';
+      case '4xl':
+        return 'max-w-4xl';
+      case '5xl':
+        return 'max-w-5xl';
       default:
         return 'max-w-lg';
     }
@@ -76,6 +82,7 @@ export const Modal: React.FC<ModalProps> = ({
 
       <div
         role="dialog"
+        data-form-theme="dark"
         aria-modal="true"
         className={`relative z-10 bg-[#0d1527] border border-slate-800/90 text-white rounded-3xl shadow-2xl shadow-black/50 flex flex-col w-full max-h-[90vh] overflow-hidden transition-all duration-300 [&_label]:!text-[#e6f7ff] ${getMaxWidthClass(
           maxWidth
@@ -93,12 +100,12 @@ export const Modal: React.FC<ModalProps> = ({
               )}
               <div className="min-w-0 flex-1">
                 {title && (
-                  <h3 className="text-base sm:text-lg font-medium text-white tracking-tight leading-snug truncate">
+                  <h3 className="text-base sm:text-lg font-medium text-white tracking-tight leading-snug break-words">
                     {title}
                   </h3>
                 )}
                 {subtitle && (
-                  <p className="text-xs text-slate-400 font-normal mt-0.5 truncate leading-relaxed">
+                  <p className="text-xs text-slate-400 font-normal mt-0.5 break-words leading-relaxed">
                     {subtitle}
                   </p>
                 )}
@@ -108,7 +115,7 @@ export const Modal: React.FC<ModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="h-8.5 w-8.5 rounded-xl bg-[#1c2638] hover:bg-[#253248] border border-slate-700/60 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer shadow-2xs shrink-0"
+              className="h-11 w-11 rounded-xl hover:bg-[#253248] text-slate-400 hover:text-white flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 cursor-pointer shrink-0"
               title="Close dialog"
               aria-label="Close"
             >
@@ -122,7 +129,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {footer && (
-          <div className="p-4 sm:p-5 px-5 sm:px-6 border-t border-slate-800/80 bg-[#090f1d] shrink-0 flex items-center justify-end gap-3">
+          <div className="p-4 sm:p-5 px-5 sm:px-6 border-t border-slate-800/80 bg-[#090f1d] shrink-0 flex flex-wrap items-center justify-end gap-3">
             {footer}
           </div>
         )}

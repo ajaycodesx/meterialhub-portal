@@ -103,7 +103,7 @@ export const CommodityRatesSection: React.FC = () => {
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
         <div>
           <h2 className="text-sm font-medium text-slate-900">Wholesale Spot Commodity Rate Governance</h2>
-          <p className="text-xs text-slate-500">Benchmark daily pricing index broadcast to buyers and yard merchants</p>
+          <p className="text-xs text-slate-500">Manage material rates shown to buyers and stores.</p>
         </div>
       </div>
 
@@ -117,7 +117,7 @@ export const CommodityRatesSection: React.FC = () => {
                 <th className="py-3.5 text-right">Current Wholesale Spot</th>
                 <th className="py-3.5 text-right">Previous Benchmark</th>
                 <th className="py-3.5 text-center">Market Trend</th>
-                <th className="py-3.5">Telemetry Status</th>
+                <th className="py-3.5">Status</th>
                 <th className="py-3.5 pr-4 text-right">Action</th>
               </tr>
             </thead>

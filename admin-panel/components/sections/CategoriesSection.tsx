@@ -177,7 +177,7 @@ export const CategoriesSection: React.FC = () => {
         <div className="space-y-4">
           <div className="p-4 bg-white rounded-2xl shadow-xs flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Material Categories</h2>
+              <h2 className="text-sm font-medium text-slate-900">Material Categories</h2>
               <p className="text-xs text-slate-500 font-medium">Add and manage material categories available for vendor products</p>
             </div>
             <Button size="sm" variant="primary" onClick={openCreateView} icon={<FaPlus />}>
@@ -195,7 +195,7 @@ export const CategoriesSection: React.FC = () => {
               <div className="w-12 h-12 rounded-2xl bg-orange-50 text-[#FF6500] flex items-center justify-center text-xl mb-3">
                 <FaBoxesStacked className="h-6 w-6" />
               </div>
-              <h3 className="text-sm font-semibold text-slate-900 mb-1">No Material Categories Created</h3>
+              <h3 className="text-sm font-medium text-slate-900 mb-1">No Material Categories Created</h3>
               <p className="text-xs text-slate-500 font-medium max-w-md mb-4">
                 Add wholesale categories so merchants can organize catalog products and buyers can browse verified suppliers.
               </p>
@@ -219,7 +219,7 @@ export const CategoriesSection: React.FC = () => {
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
                     <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between">
                       <div>
-                        <h3 className="text-base font-semibold text-white leading-tight">{c.title}</h3>
+                        <h3 className="text-base font-medium text-white leading-tight">{c.title}</h3>
                         <p className="text-[11px] text-slate-300 font-medium mt-0.5">{c.itemCount || 0} active materials</p>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -260,7 +260,7 @@ export const CategoriesSection: React.FC = () => {
                 Back to Categories
               </Button>
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-medium text-slate-900">
                   {viewMode === 'edit' ? 'Edit Material Category' : 'Add Material Category'}
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
@@ -290,7 +290,7 @@ export const CategoriesSection: React.FC = () => {
             />
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-2">
+              <label className="block text-xs font-medium text-slate-700 mb-2">
                 Category Photo
               </label>
               <div className="flex items-start gap-4">
@@ -313,7 +313,7 @@ export const CategoriesSection: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <label
                       htmlFor="admin-category-photo-file"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer transition-colors"
                     >
                       {uploadingImage ? (
                         <FaSpinner className="h-3 w-3 animate-spin text-[#FF6500]" />
@@ -372,7 +372,7 @@ export const CategoriesSection: React.FC = () => {
             <FaTriangleExclamation className="h-4 w-4 text-rose-600 shrink-0" />
             <p className="font-medium">
               Are you sure you want to delete{' '}
-              <span className="font-semibold">{categoryToDelete?.title}</span>?
+              <span className="font-medium">{categoryToDelete?.title}</span>?
             </p>
           </div>
         </div>

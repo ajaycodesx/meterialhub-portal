@@ -200,7 +200,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-400 font-medium uppercase tracking-wider text-[10px]">
                     <th className="pb-3 pl-2">Order ID</th>
-                    <th className="pb-3">Invoice</th>
+                    <th className="pb-3">Reference</th>
                     <th className="pb-3">Destination</th>
                     <th className="pb-3 text-right">Grand Total</th>
                     <th className="pb-3 text-center">Status</th>
@@ -210,7 +210,7 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                   {(data.recentOrders || []).slice(0, 5).map((ord: any) => (
                     <tr key={ord.orderId} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 pl-2 font-medium text-slate-900">#{ord.orderId}</td>
-                      <td className="py-3 font-medium text-slate-600">{ord.invoiceNumber || 'MH-INV-AUTO'}</td>
+                      <td className="py-3 font-medium text-slate-600">{ord.invoiceNumber || '—'}</td>
                       <td className="py-3 text-slate-600 truncate max-w-[200px]">{ord.deliveryAddress}</td>
                       <td className="py-3 text-right font-medium text-slate-900">
                         ₹{(ord.grandTotal || 0).toLocaleString('en-IN')}

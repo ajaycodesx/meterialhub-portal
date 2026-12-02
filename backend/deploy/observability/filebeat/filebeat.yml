@@ -1,0 +1,76 @@
+filebeat.inputs:
+  - type: container
+    id: docker-containers
+    paths:
+      - /var/lib/docker/containers/*/*.log
+    stream: all
+    combine_partial: true
+    cri.parse_flags: true
+    json.message_key: log
+    json.keys_under_root: true
+    json.overwrite_keys: true
+    json.ignore_decoding_error: true
+    tags: ["materialhub", "production", "docker"]
+    fields_under_root: true
+    fields:
+      log_type: docker
+
+  - type: log
+    id: nginx-access
+    enabled: true
+    paths:
+      - /var/log/nginx/access.log
+      - /var/log/nginx/*.access.log
+    tags: ["materialhub", "production", "nginx", "access"]
+    fields_under_root: true
+    fields:
+      log_type: nginx
+      log_subtype: access
+
+  - type: log
+    id: nginx-error
+    enabled: true
+    paths:
+      - /var/log/nginx/error.log
+      - /var/log/nginx/*.error.log
+    tags: ["materialhub", "production", "nginx", "error"]
+    fields_under_root: true
+    fields:
+      log_type: nginx
+      log_subtype: error
+
+processors:
+  - add_docker_metadata:
+      host: "unix:///var/run/docker.sock"
+      match_fields: ["log_type"]
+      match_values: ["docker"]
+      match_pids_on_docker_id: true
+      cleanup_timeout: 60
+
+  - add_host_metadata:
+      when.not.contains.tags: forwarded
+
+  - drop_event:
+      when:
+        or:
+          - contains:
+              message: "GET /health"
+          - contains:
+              message: "GET /api/v1/health"
+
+output.logstash:
+  hosts: ["logstash:5044"]
+  loadbalance: true
+  ttl: 30s
+  pipelining: 2
+  bulk_max_size: 2048
+  timeout: 30s
+
+monitoring.enabled: false
+
+logging.level: warning
+logging.to_files: false
+logging.json: true
+
+name: materialhub-filebeat
+tags: ["materialhub", "production"]

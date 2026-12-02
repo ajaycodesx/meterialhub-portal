@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   FaArrowRight,
   FaArrowLeft,
@@ -16,6 +17,7 @@ import {
   FaFileContract
 } from 'react-icons/fa6';
 import { authApi, apiClient } from '../lib/api';
+import { Select } from './ui/Select';
 
 interface SignInViewProps {
   panelName: string;
@@ -66,12 +68,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
     };
   }, []);
 
-  const [proofs, setProofs] = useState<{
-    gstCertificate?: string;
-    storePhoto?: string;
-    tradeLicense?: string;
-  }>({});
-  const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
+  const [proofs, setProofs] = useState<Record<string, File>>({});
 
   const stepTitles = [
     { number: 1, title: 'Owner Profile', subtitle: 'Proprietor credentials', icon: FaUser },
@@ -80,17 +77,13 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
     { number: 4, title: 'Proofs & Security', subtitle: 'Documents & access', icon: FaShieldHalved }
   ];
 
-  async function handleFileUpload(field: 'gstCertificate' | 'storePhoto' | 'tradeLicense', file: File) {
-    setUploadingDoc(field);
-    setError(null);
-    try {
-      const res = await authApi.uploadProof(file);
-      setProofs((prev) => ({ ...prev, [field]: res.url }));
-    } catch (err: any) {
-      setError(err.message || 'Failed to upload document proof.');
-    } finally {
-      setUploadingDoc(null);
+  function selectProof(field: 'gstCertificate' | 'storePhoto', file: File) {
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setError('Choose a document between 1 byte and 10 MB.');
+      return;
     }
+    setError(null);
+    setProofs((prev) => ({ ...prev, [field]: file }));
   }
 
   function validateStep(step: number): boolean {
@@ -186,7 +179,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
 
   async function handleFinalSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!validateStep(4)) return;
+    if (submitting || !validateStep(4)) return;
 
     setSubmitting(true);
     try {
@@ -204,8 +197,10 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
         pan_number: panNumber.trim().toUpperCase() || undefined,
         trade_license: tradeLicense.trim() || undefined,
         min_order_value: parseInt(minOrderValue, 10) || 1000,
-        proof_documents: proofs
-      });
+      }, proofs);
+      setProofs({});
+      setRegPassword('');
+      setConfirmPassword('');
       setViewMode('submitted');
     } catch (err: any) {
       setError(err.message || 'Merchant registration failed. Please check your details and try again.');
@@ -241,10 +236,10 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
               <FaClock className="h-8 w-8" />
             </div>
             <div className="space-y-2">
-              <span className="text-[11px] font-semibold text-[#FF6500] uppercase tracking-widest block">
+              <span className="text-[11px] font-medium text-[#FF6500] uppercase tracking-widest block">
                 APPLICATION SUBMITTED
               </span>
-              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+              <h2 className="text-2xl font-medium text-slate-900 tracking-tight">
                 Pending Administrative Review
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 font-medium leading-relaxed max-w-md mx-auto">
@@ -255,23 +250,23 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
             <div className="border-2 border-dashed border-slate-200 rounded-2xl p-4 text-left space-y-2 text-xs bg-slate-50/60">
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Applicant:</span>
-                <span className="text-slate-900 font-semibold">{ownerName}</span>
+                <span className="text-slate-900 font-medium">{ownerName}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Store Yard:</span>
-                <span className="text-slate-900 font-semibold">{storeName}</span>
+                <span className="text-slate-900 font-medium">{storeName}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Notification Email:</span>
-                <span className="text-slate-900 font-semibold">{regEmail}</span>
+                <span className="text-slate-900 font-medium">{regEmail}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>GSTIN:</span>
-                <span className="text-slate-900 font-semibold font-mono">{gstin.toUpperCase()}</span>
+                <span className="text-slate-900 font-medium font-mono">{gstin.toUpperCase()}</span>
               </div>
               <div className="flex justify-between text-slate-500 font-medium">
                 <span>Verification State:</span>
-                <span className="text-amber-600 font-semibold">Under Inspection</span>
+                <span className="text-amber-600 font-medium">Under Inspection</span>
               </div>
             </div>
 
@@ -297,12 +292,12 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
               <button
                 type="button"
                 onClick={() => setViewMode('signin')}
-                className="text-xs font-semibold text-[#FF6500] hover:text-[#e05a00] flex items-center gap-1.5 transition-colors cursor-pointer mb-2"
+                className="text-xs font-medium text-[#FF6500] hover:text-[#e05a00] flex items-center gap-1.5 transition-colors cursor-pointer mb-2"
               >
                 <FaArrowLeft className="h-3 w-3" />
                 <span>Return to Sign In</span>
               </button>
-              <h2 className="text-2xl font-semibold text-slate-900 tracking-tight">
+              <h2 className="text-2xl font-medium text-slate-900 tracking-tight">
                 Merchant Partner Onboarding
               </h2>
               <p className="text-xs text-slate-500 font-medium">
@@ -331,7 +326,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                       className="flex flex-col items-center text-center group cursor-pointer disabled:cursor-not-allowed focus:outline-none"
                     >
                       <div
-                        className={`w-9 h-9 rounded-xl text-xs font-semibold flex items-center justify-center transition-all ${
+                        className={`w-9 h-9 rounded-xl text-xs font-medium flex items-center justify-center transition-all ${
                           isActive
                             ? 'bg-[#FF6500] text-white shadow-md shadow-orange-500/25 ring-4 ring-orange-100'
                             : isCompleted
@@ -342,7 +337,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                         {isCompleted ? <FaCheck className="h-3 w-3" /> : step.number}
                       </div>
                       <span
-                        className={`mt-2 text-[11px] font-semibold transition-colors truncate max-w-full px-1 ${
+                        className={`mt-2 text-[11px] font-medium transition-colors truncate max-w-full px-1 ${
                           isActive
                             ? 'text-[#FF6500]'
                             : isCompleted
@@ -363,14 +358,14 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
 
             <div className="p-3.5 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 flex items-center justify-between">
               <div className="space-y-0.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400 block">
                   Current Section
                 </span>
-                <span className="text-xs font-semibold text-slate-800">
+                <span className="text-xs font-medium text-slate-800">
                   {stepTitles[currentStep - 1].title} &bull; {stepTitles[currentStep - 1].subtitle}
                 </span>
               </div>
-              <span className="text-xs font-semibold text-[#FF6500] px-2.5 py-1 rounded-lg bg-orange-50 border border-dashed border-orange-200">
+              <span className="text-xs font-medium text-[#FF6500] px-2.5 py-1 rounded-lg bg-orange-50 border border-dashed border-orange-200">
                 Stage {currentStep} of 4
               </span>
             </div>
@@ -444,20 +439,18 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                         className="w-full py-2.5 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#FF6500]"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
-                        Primary Material Category
-                      </label>
-                      <select
+                    <div>
+                      <Select
+                        label="Primary Material Category"
+                        labelClassName="text-[11px] font-medium text-slate-500 uppercase tracking-wider block mb-1"
+                        options={[
+                          { label: 'All Hardware & Building Materials', value: 'All Hardware & Building Materials' },
+                          ...availableCategories.map((cat) => ({ label: cat, value: cat }))
+                        ]}
                         value={mainCategory}
-                        onChange={(e) => setMainCategory(e.target.value)}
-                        className="w-full py-2.5 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#FF6500] bg-white"
-                      >
-                        <option value="All Hardware & Building Materials">All Hardware & Building Materials</option>
-                        {availableCategories.map((cat) => (
-                          <option key={cat} value={cat}>{cat}</option>
-                        ))}
-                      </select>
+                        onChange={(val) => setMainCategory(String(val))}
+                        size="md"
+                      />
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] font-medium text-slate-500 uppercase tracking-wider block">
@@ -568,29 +561,27 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold text-slate-800">GST Certificate *</span>
+                        <span className="text-xs font-medium text-slate-800">GST Certificate *</span>
                         {proofs.gstCertificate ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <FaCheck className="h-3 w-3" /> Attached
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400 uppercase tracking-wider">Required</span>
                         )}
                       </div>
-                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
-                        {uploadingDoc === 'gstCertificate' ? (
-                          <FaSpinner className="h-3.5 w-3.5 animate-spin text-[#FF6500]" />
-                        ) : (
-                          <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                        )}
-                        <span>{proofs.gstCertificate ? 'Replace Certificate' : 'Upload GST File'}</span>
+                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
+                        <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
+                        <span>{proofs.gstCertificate ? 'Replace Certificate' : 'Choose GST File'}</span>
                         <input
                           type="file"
+                          disabled={submitting}
                           accept=".pdf,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) handleFileUpload('gstCertificate', file);
+                            if (file) selectProof('gstCertificate', file);
+                            e.currentTarget.value = '';
                           }}
                         />
                       </label>
@@ -604,29 +595,27 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                       }`}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-semibold text-slate-800">Store / Yard Photo</span>
+                        <span className="text-xs font-medium text-slate-800">Store / Yard Photo</span>
                         {proofs.storePhoto ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-medium">
                             <FaCheck className="h-3 w-3" /> Attached
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-400 uppercase tracking-wider">Exterior view</span>
                         )}
                       </div>
-                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
-                        {uploadingDoc === 'storePhoto' ? (
-                          <FaSpinner className="h-3.5 w-3.5 animate-spin text-[#FF6500]" />
-                        ) : (
-                          <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
-                        )}
-                        <span>{proofs.storePhoto ? 'Replace Photo' : 'Upload Store Photo'}</span>
+                      <label className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs">
+                        <FaCloudArrowUp className="h-3.5 w-3.5 text-[#FF6500]" />
+                        <span>{proofs.storePhoto ? 'Replace Photo' : 'Choose Store Photo'}</span>
                         <input
                           type="file"
+                          disabled={submitting}
                           accept=".png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0];
-                            if (file) handleFileUpload('storePhoto', file);
+                            if (file) selectProof('storePhoto', file);
+                            e.currentTarget.value = '';
                           }}
                         />
                       </label>
@@ -667,17 +656,17 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                   <div className="border-2 border-dashed border-slate-200 rounded-2xl p-4 bg-slate-50/70 space-y-2.5">
                     <div className="flex items-center gap-2">
                       <FaFileContract className="h-3.5 w-3.5 text-[#FF6500]" />
-                      <span className="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">
+                      <span className="font-medium text-slate-800 text-[11px] uppercase tracking-wider">
                         Dossier Summary Preview
                       </span>
                     </div>
                     <div className="border-t border-dashed border-slate-200 pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
-                      <div><span className="font-medium text-slate-400">Yard Name:</span> <span className="font-semibold text-slate-800">{storeName}</span></div>
-                      <div><span className="font-medium text-slate-400">Specialization:</span> <span className="font-semibold text-slate-800">{mainCategory}</span></div>
-                      <div><span className="font-medium text-slate-400">Proprietor:</span> <span className="font-semibold text-slate-800">{ownerName}</span></div>
-                      <div><span className="font-medium text-slate-400">Contact:</span> <span className="font-semibold text-slate-800">{regPhone}</span></div>
-                      <div><span className="font-medium text-slate-400">Location:</span> <span className="font-semibold text-slate-800">{city} ({pincode})</span></div>
-                      <div><span className="font-medium text-slate-400">GSTIN:</span> <span className="font-mono font-semibold text-slate-800">{gstin.toUpperCase()}</span></div>
+                      <div><span className="font-medium text-slate-400">Yard Name:</span> <span className="font-medium text-slate-800">{storeName}</span></div>
+                      <div><span className="font-medium text-slate-400">Specialization:</span> <span className="font-medium text-slate-800">{mainCategory}</span></div>
+                      <div><span className="font-medium text-slate-400">Proprietor:</span> <span className="font-medium text-slate-800">{ownerName}</span></div>
+                      <div><span className="font-medium text-slate-400">Contact:</span> <span className="font-medium text-slate-800">{regPhone}</span></div>
+                      <div><span className="font-medium text-slate-400">Location:</span> <span className="font-medium text-slate-800">{city} ({pincode})</span></div>
+                      <div><span className="font-medium text-slate-400">GSTIN:</span> <span className="font-mono font-medium text-slate-800">{gstin.toUpperCase()}</span></div>
                     </div>
                   </div>
                 </div>
@@ -688,7 +677,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                   <button
                     type="button"
                     onClick={handlePrevStep}
-                    className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer"
+                    className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer"
                   >
                     <FaArrowLeft className="h-3 w-3" />
                     <span>Previous Step</span>
@@ -697,7 +686,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                   <button
                     type="button"
                     onClick={() => setViewMode('signin')}
-                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                    className="text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -707,7 +696,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                   <button
                     type="button"
                     onClick={handleNextStep}
-                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm"
+                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm"
                   >
                     <span>Continue to Step {currentStep + 1}</span>
                     <FaArrowRight className="h-3 w-3" />
@@ -716,7 +705,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm disabled:opacity-60"
+                    className="py-2.5 px-5 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-xl flex items-center gap-2 text-xs transition-colors cursor-pointer ml-auto shadow-sm disabled:opacity-60"
                   >
                     {submitting ? (
                       <>
@@ -737,10 +726,10 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
         ) : (
           <>
             <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold text-[#FF6500] uppercase tracking-widest block">
+              <span className="text-[11px] font-medium text-[#FF6500] uppercase tracking-widest block">
                 {expectedRole === 'admin' ? 'ADMIN OPERATIONS' : 'VENDOR OPERATIONS'}
               </span>
-              <h1 className="text-3xl sm:text-4xl font-semibold text-white tracking-tight leading-tight">
+              <h1 className="text-3xl sm:text-4xl font-medium text-white tracking-tight leading-tight">
                 {expectedRole === 'admin' ? 'Manage your platform with full control.' : 'Oversee your store, orders, and stock.'}
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 font-medium leading-relaxed">
@@ -753,7 +742,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
             <form onSubmit={handleLogin} className="bg-white rounded-3xl p-6 sm:p-7 shadow-2xl space-y-4">
               {error && (
                 <div className="p-3.5 rounded-2xl bg-rose-50 border border-dashed border-rose-200 text-rose-700 text-xs font-medium leading-relaxed">
-                  <span className="font-semibold block mb-0.5">Authentication Notice</span>
+                  <span className="font-medium block mb-0.5">Authentication Notice</span>
                   <span>{error}</span>
                 </div>
               )}
@@ -788,10 +777,11 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                 />
               </div>
 
+              {expectedRole === 'vendor' && <Link href="/recover-password" className="block text-right text-xs font-medium text-[#FF6500] underline">Forgot password?</Link>}
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-3.5 px-4 bg-[#FF6500] hover:bg-[#e05a00] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 shadow-sm text-sm transition-all cursor-pointer disabled:opacity-60"
+                className="w-full py-3.5 px-4 bg-[#FF6500] hover:bg-[#e05a00] text-white font-medium rounded-2xl flex items-center justify-center gap-2 shadow-sm text-sm transition-all cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <>
@@ -815,7 +805,7 @@ export function SignInView({ panelName, expectedRole, onSignedIn }: SignInViewPr
                       setCurrentStep(1);
                       setViewMode('register');
                     }}
-                    className="text-xs font-semibold text-[#FF6500] hover:text-[#e05a00] transition-colors cursor-pointer"
+                    className="text-xs font-medium text-[#FF6500] hover:text-[#e05a00] transition-colors cursor-pointer"
                   >
                     New store or hardware yard? Register as Merchant Partner &rarr;
                   </button>

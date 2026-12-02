@@ -25,6 +25,7 @@ import { AuditLogsSection } from './sections/AuditLogsSection';
 import { SettingsSection } from './sections/SettingsSection';
 
 interface AdminDashboardProps {
+  promotionSku?: string;
   initialSlug?: string;
 }
 
@@ -98,7 +99,7 @@ const TAB_TO_SLUG: Record<AdminTab, string> = {
 
 import { SignInView } from './SignInView';
 
-export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
+export function AdminDashboard({ initialSlug, promotionSku }: AdminDashboardProps = {}) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -109,6 +110,7 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
+  const [adminName, setAdminName] = useState('');
 
   const [needsSignIn, setNeedsSignIn] = useState<boolean>(false);
 
@@ -120,6 +122,7 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
       }
 
       try {
+        void apiClient.get<{ name?: string }>('/auth/me').then((profile) => setAdminName(profile?.name || '')).catch(() => setAdminName(''));
         const dashboardData = await adminApi.getOverview();
         setData(dashboardData);
       } catch (innerErr: any) {
@@ -152,14 +155,18 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
       if (!token) return;
       const wsUrl =
         process.env.NEXT_PUBLIC_WS_URL ||
-        `ws://${window.location.hostname}:8000/api/v1/ws/connect?token=${token}`;
+        `ws://${window.location.hostname}:8080/api/v1/ws/connect`;
 
       try {
         socket = new WebSocket(wsUrl);
-        socket.onopen = () => setIsWsConnected(true);
+        socket.onopen = () => socket?.send(JSON.stringify({ event: 'auth', data: { token } }));
         socket.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
+            if (msg.event === 'authenticated') {
+              setIsWsConnected(true);
+              return;
+            }
             if (
               msg.event === 'new_order' ||
               msg.event === 'order_status_update' ||
@@ -198,10 +205,11 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
   }
 
   function handleLogout() {
-    apiClient.setToken(null);
-    if (typeof window !== 'undefined') {
-      window.location.reload();
-    }
+    apiClient.signOut().finally(() => {
+      if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
+    });
   }
 
   function handleNavigateTab(tab: AdminTab) {
@@ -227,6 +235,7 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
         isOpenMobile={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         isWsConnected={isWsConnected}
+        adminName={adminName}
         onLogout={handleLogout}
       />
 
@@ -236,6 +245,7 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
           onOpenMobile={() => setMobileSidebarOpen(true)}
           onRefresh={handleRefresh}
           isRefreshing={refreshing}
+          adminName={adminName}
           systemHealth={data?.systemHealth}
         />
 
@@ -269,7 +279,7 @@ export function AdminDashboard({ initialSlug }: AdminDashboardProps = {}) {
 
           {activeTab === 'commodity_rates' && <CommodityRatesSection />}
 
-          {activeTab === 'deals' && <DealsSection />}
+          {activeTab === 'deals' && <DealsSection key={promotionSku} initialSku={promotionSku} />}
 
           {activeTab === 'disputes' && <DisputesSection />}
 

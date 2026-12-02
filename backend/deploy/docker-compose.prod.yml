@@ -47,6 +47,7 @@ services:
   # FastAPI Backend Service
   # ----------------------------------------------------------------------------
   backend:
+    image: ${MATERIALHUB_BACKEND_IMAGE:-materialhub/backend:prod}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -64,7 +65,7 @@ services:
       SECRET_KEY: ${SECRET_KEY}  # Required from environment
       DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-materialhub_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-materialhub_prod}"
       RATE_LIMIT_STORAGE_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
-      ALLOWED_HOSTS: '["api.materialhub.in","backend"]'
+      ALLOWED_HOSTS: '["api.materialhub.in","backend","localhost","127.0.0.1"]'
       BACKEND_CORS_ORIGINS: '["https://buyer.materialhub.in","https://vendor.materialhub.in","https://driver.materialhub.in","https://admin.materialhub.in"]'
       TRUSTED_PROXY_IPS: '["127.0.0.1","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]'
       AUTO_SEED_DEV_DATA: "false"
@@ -74,6 +75,9 @@ services:
       # Payment Integration
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      COD_ENABLED: ${COD_ENABLED:-false}
+      SETTLEMENT_RELEASE_ENABLED: ${SETTLEMENT_RELEASE_ENABLED:-false}
       # Email Integration
       SENDGRID_API_KEY: ${SENDGRID_API_KEY}
       SENDGRID_FROM_EMAIL: ${SENDGRID_FROM_EMAIL}
@@ -88,6 +92,8 @@ services:
       AWS_REGION: ${AWS_REGION:-ap-south-1}
       AWS_S3_BUCKET: ${AWS_S3_BUCKET}
       AWS_S3_ENDPOINT_URL: ${AWS_S3_ENDPOINT_URL}
+      ONBOARDING_CLAMAV_HOST: ${ONBOARDING_CLAMAV_HOST:-}
+      ONBOARDING_CLAMAV_PORT: ${ONBOARDING_CLAMAV_PORT:-3310}
       # Maps Integration
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY}
       # Monitoring
@@ -138,9 +144,12 @@ services:
   # Buyer Panel Frontend
   # ----------------------------------------------------------------------------
   buyer-panel:
+    image: ${MATERIALHUB_BUYER_IMAGE:-materialhub/buyer:prod}
     build:
       context: ../../buyer-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.materialhub.in/api/v1}
     container_name: materialhub-prod-buyer
     restart: unless-stopped
     environment:
@@ -158,9 +167,12 @@ services:
   # Vendor Panel Frontend
   # ----------------------------------------------------------------------------
   vendor-panel:
+    image: ${MATERIALHUB_VENDOR_IMAGE:-materialhub/vendor:prod}
     build:
       context: ../../vendor-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.materialhub.in/api/v1}
     container_name: materialhub-prod-vendor
     restart: unless-stopped
     environment:
@@ -178,9 +190,12 @@ services:
   # Driver Panel Frontend
   # ----------------------------------------------------------------------------
   driver-panel:
+    image: ${MATERIALHUB_DRIVER_IMAGE:-materialhub/driver:prod}
     build:
       context: ../../driver-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.materialhub.in/api/v1}
     container_name: materialhub-prod-driver
     restart: unless-stopped
     environment:
@@ -198,9 +213,12 @@ services:
   # Admin Panel Frontend
   # ----------------------------------------------------------------------------
   admin-panel:
+    image: ${MATERIALHUB_ADMIN_IMAGE:-materialhub/admin:prod}
     build:
       context: ../../admin-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.materialhub.in/api/v1}
     container_name: materialhub-prod-admin
     restart: unless-stopped
     environment:

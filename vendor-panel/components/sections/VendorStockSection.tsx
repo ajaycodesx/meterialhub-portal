@@ -12,6 +12,8 @@ import {
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
+import { ProductStockHistory } from './ProductStockHistory';
 
 interface VendorStockSectionProps {
   products: any[];
@@ -26,6 +28,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [adjustingProduct, setAdjustingProduct] = useState<any | null>(null);
+  const [historyProduct, setHistoryProduct] = useState<{ id: string; title: string } | null>(null);
   const [adjustmentQty, setAdjustmentQty] = useState<number>(0);
   const [adjustmentReason, setAdjustmentReason] = useState(
     'Physical yard shipment arrival from manufacturer'
@@ -33,7 +36,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
   const [customReason, setCustomReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const safeProducts = Array.isArray(products) ? products : [];
+  const safeProducts = Array.isArray(products) ? products.filter(product => product.status !== 'archived') : [];
   const totalStockUnits = safeProducts.reduce(
     (acc, p) => acc + (p.stockQty ?? p.stock ?? 0),
     0
@@ -44,7 +47,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
 
   const filteredProducts = safeProducts.filter((p) => {
     const title = p.title || '';
-    const sku = p.sku || '';
+    const sku = p.sku || p.id || p.productId || '';
     return title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       sku.toLowerCase().includes(searchTerm.toLowerCase());
   });
@@ -75,12 +78,12 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
         <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-              Total Yard Inventory
+              Available Inventory
             </span>
             <div className="text-2xl font-medium text-slate-900 mt-1">
               {totalStockUnits.toLocaleString('en-IN')} units
             </div>
-            <span className="text-xs text-slate-500">Across {products.length} material SKUs</span>
+            <span className="text-xs text-slate-500">Across {safeProducts.length} listed material SKUs</span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[#FF6500]">
             <FaWarehouse className="h-5 w-5" />
@@ -93,7 +96,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
               Healthy SKUs
             </span>
             <div className="text-2xl font-medium text-emerald-600 mt-1">
-              {products.length - lowStockCount} SKUs
+              {safeProducts.length - lowStockCount} SKUs
             </div>
             <span className="text-xs text-slate-500">Above reorder safety thresholds</span>
           </div>
@@ -110,7 +113,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
             <div className="text-2xl font-medium text-rose-600 mt-1">
               {lowStockCount} SKUs
             </div>
-            <span className="text-xs text-slate-500">Immediate depot restocking required</span>
+            <span className="text-xs text-slate-500">Materials that need restocking</span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-rose-600">
             <FaTriangleExclamation className="h-5 w-5" />
@@ -121,7 +124,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="w-full sm:w-80">
           <Input
-            placeholder="Search material SKU or title..."
+            placeholder="Search material name or product ID..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             leftIcon={<FaMagnifyingGlass className="h-4 w-4 text-slate-400" />}
@@ -136,7 +139,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
           onClick={onRefresh}
           className="shrink-0"
         >
-          Sync Depot Ledger
+          Refresh Stock
         </Button>
       </div>
 
@@ -145,10 +148,11 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-500 font-medium uppercase tracking-wider">
               <tr>
-                <th className="py-3 px-4">Material SKU & Title</th>
-                <th className="py-3 px-4">Physical Stock</th>
+                <th className="py-3 px-4">Material & Product ID</th>
+                <th className="py-3 px-4">Expected Stock</th>
                 <th className="py-3 px-4">Reserved (Orders)</th>
                 <th className="py-3 px-4">Available for Sale</th>
+                <th className="py-3 px-4">Damaged Returns</th>
                 <th className="py-3 px-4">Safety Threshold</th>
                 <th className="py-3 px-4">Stock Status</th>
                 <th className="py-3 px-4 text-right">Stock Ledger Action</th>
@@ -157,7 +161,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
             <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     <FaWarehouse className="h-10 w-10 mx-auto mb-2 text-slate-300" />
                     <p className="text-sm font-medium">No inventory records matching criteria</p>
                   </td>
@@ -165,6 +169,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
               ) : (
                 filteredProducts.map((p) => {
                   const stock = p.stockQty ?? p.stock ?? 0;
+                  const reserved = p.reservedQty ?? 0;
                   const threshold = p.reorderThreshold ?? 10;
                   const isLow = stock <= threshold;
                   const isOut = stock === 0;
@@ -181,15 +186,19 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
                       </td>
 
                       <td className="py-3.5 px-4 font-medium text-slate-900">
-                        {stock} {p.unit || 'units'}
+                        {stock + reserved} {p.unit || 'units'}
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-500">
-                        0 {p.unit || 'units'}
+                        {reserved} {p.unit || 'units'}
                       </td>
 
                       <td className="py-3.5 px-4 font-medium text-emerald-600">
                         {stock} {p.unit || 'units'}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-slate-500">
+                        {p.damagedReturnQty ?? 0} {p.unit || 'units'}
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-500">
@@ -213,6 +222,8 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setHistoryProduct({ id: p.id || p.productId, title: p.title })}>History</Button>
                         <Button
                           variant="secondary"
                           size="sm"
@@ -228,6 +239,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
                         >
                           Adjust Stock
                         </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -238,12 +250,18 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
         </div>
       </div>
 
+      {historyProduct && <div className="grid gap-2" aria-label={`Stock history for ${historyProduct.title}`}>
+        <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-medium text-slate-900">{historyProduct.title}</h2>
+          <button type="button" onClick={() => setHistoryProduct(null)} className="text-xs font-medium text-slate-600 hover:underline">Close history</button></div>
+        <ProductStockHistory key={historyProduct.id} productId={historyProduct.id} />
+      </div>}
+
       {adjustingProduct && (
         <Modal
           isOpen={!!adjustingProduct}
           onClose={() => setAdjustingProduct(null)}
           title={`Stock Adjustment: ${adjustingProduct.title}`}
-          subtitle="Record physical yard arrival, damaged materials discard, or cycle count correction"
+          subtitle="Record new stock, damaged materials or a stock count correction"
           maxWidth="md"
           footer={
             <div className="flex items-center justify-end gap-2 w-full">
@@ -265,7 +283,7 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
           <div className="space-y-4 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex justify-between items-center">
               <div>
-                <span className="text-slate-500">Current Depot Stock: </span>
+                <span className="text-slate-500">Current available stock </span>
                 <span className="font-medium text-slate-900">
                   {adjustingProduct.stockQty ?? adjustingProduct.stock ?? 0} {adjustingProduct.unit || 'units'}
                 </span>
@@ -287,30 +305,20 @@ export const VendorStockSection: React.FC<VendorStockSectionProps> = ({
               required
             />
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Mandatory Operational Reason
-              </label>
-              <select
-                value={adjustmentReason}
-                onChange={(e) => setAdjustmentReason(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#FF6500]"
-              >
-                <option value="Physical yard shipment arrival from manufacturer">
-                  Physical yard shipment arrival from manufacturer
-                </option>
-                <option value="Damaged / torn bags discarded during handling">
-                  Damaged / torn bags discarded during handling
-                </option>
-                <option value="Periodic cycle count physical audit correction">
-                  Periodic cycle count physical audit correction
-                </option>
-                <option value="Contractor site return accepted">
-                  Contractor site return accepted
-                </option>
-                <option value="Other custom reason">Other custom reason</option>
-              </select>
-            </div>
+            <Select
+              label="Mandatory Operational Reason"
+              options={[
+                { label: 'Physical yard shipment arrival from manufacturer', value: 'Physical yard shipment arrival from manufacturer' },
+                { label: 'Damaged / torn bags discarded during handling', value: 'Damaged / torn bags discarded during handling' },
+                { label: 'Periodic cycle count physical audit correction', value: 'Periodic cycle count physical audit correction' },
+                { label: 'Contractor site return accepted', value: 'Contractor site return accepted' },
+                { label: 'Other custom reason', value: 'Other custom reason' }
+              ]}
+              value={adjustmentReason}
+              onChange={(val) => setAdjustmentReason(String(val))}
+              variant="dark"
+              size="md"
+            />
 
             {adjustmentReason === 'Other custom reason' && (
               <Input

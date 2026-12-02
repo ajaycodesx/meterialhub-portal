@@ -4,27 +4,20 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { HeroSection } from '../components/buyer/HeroSection';
 import { QuickDispatchAndShipments } from '../components/buyer/QuickDispatchAndShipments';
-import { TrendingDealsStrip } from '../components/buyer/TrendingDealsStrip';
+import { TrendingDealsStrip, type Deal } from '../components/buyer/TrendingDealsStrip';
 import { WholesaleRateIndex } from '../components/buyer/WholesaleRateIndex';
+import { CategoryProductsShowcase } from '../components/buyer/CategoryProductsShowcase';
 import { CategoriesGrid } from '../components/buyer/CategoriesGrid';
 import { useAppContext } from '../context/AppContext';
 import { buyerApi } from '../lib/api';
-import { HardwareMerchant, MaterialCategory, CommodityRate } from '../types/buyer';
+import { HardwareMerchant, MaterialCategory, CommodityRate, Product } from '../types/buyer';
 
 interface BuyerHomePayload {
   categories?: MaterialCategory[];
   nearbyMerchants?: HardwareMerchant[];
-  trendingDeals?: {
-    id: string;
-    title: string;
-    discount: string;
-    price: number;
-    unit: string;
-    tag: string;
-    image: string;
-    category: string;
-  }[];
+  trendingDeals?: Deal[];
   rateTicker?: CommodityRate[];
+  featuredProducts?: Product[];
 }
 
 export default function HomePage() {
@@ -32,20 +25,48 @@ export default function HomePage() {
   const { setSelectedMerchant } = useAppContext();
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [homeData, setHomeData] = useState<BuyerHomePayload | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [catalogMerchants, setCatalogMerchants] = useState<HardwareMerchant[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<MaterialCategory[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+    let fetching = false;
     async function fetchHomeData() {
+      if (fetching || document.hidden) return;
+      fetching = true;
       try {
-        const data = await buyerApi.getHome();
-        setHomeData(data as BuyerHomePayload);
+        const [homeRes, catalogRes] = await Promise.allSettled([
+          buyerApi.getHome(),
+          buyerApi.getCatalog(),
+        ]);
+
+        if (!active) return;
+        if (homeRes.status === 'fulfilled') {
+          const data = homeRes.value as BuyerHomePayload;
+          setHomeData(data);
+          setProducts(data?.featuredProducts ?? []);
+        }
+
+        if (catalogRes.status === 'fulfilled') {
+          const catData = catalogRes.value;
+          setCatalogMerchants(catData.merchants);
+          setCatalogCategories(catData.categories);
+          setProducts(catData.products ?? []);
+        }
       } catch (error) {
         console.error('Failed to fetch home data:', error);
       } finally {
-        setLoading(false);
+        fetching = false;
+        if (active) setLoading(false);
       }
     }
     fetchHomeData();
+    const interval = window.setInterval(fetchHomeData, 30000);
+    const onVisibilityChange = () => { if (!document.hidden) void fetchHomeData(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => { active = false; window.clearInterval(interval); document.removeEventListener('visibilitychange', onVisibilityChange); };
   }, []);
 
   const handleOpenStore = (merchant: HardwareMerchant) => {
@@ -92,8 +113,7 @@ export default function HomePage() {
     );
   }
 
-  const categories = homeData?.categories ?? [];
-
+  const categories = homeData?.categories ?? catalogCategories;
   const merchants = homeData?.nearbyMerchants ?? [];
 
   return (
@@ -107,14 +127,21 @@ export default function HomePage() {
       </div>
 
       <div className="gsap-reveal-section">
-        <TrendingDealsStrip deals={(homeData?.trendingDeals as any[]) ?? []} />
+        <TrendingDealsStrip deals={homeData?.trendingDeals} />
       </div>
 
       <div id="wholesale-rates" className="w-full gsap-reveal-section">
-        <WholesaleRateIndex rates={homeData?.rateTicker ?? []} />
+        <WholesaleRateIndex rates={homeData?.rateTicker ?? []} products={products} />
       </div>
 
       <div className="gsap-reveal-section">
+        <CategoryProductsShowcase
+          products={products}
+          merchants={catalogMerchants.length ? catalogMerchants : merchants}
+          categories={categories}
+          selectedCategory={selectedCategory}
+          onSelectCategory={(catId) => setSelectedCategory(catId)}
+        />
       </div>
 
       <div className="gsap-reveal-section">
@@ -125,9 +152,6 @@ export default function HomePage() {
           selectedCategory={selectedCategory}
           onSelectMerchant={handleOpenStore}
         />
-      </div>
-
-      <div className="gsap-reveal-section">
       </div>
     </div>
   );

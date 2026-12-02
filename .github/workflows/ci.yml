@@ -18,16 +18,16 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: materialhub_test
-          POSTGRES_USER: test_user
-          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: materialhub_staging
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
         ports:
-          - 5432:5432
+          - 5433:5432
 
       redis:
         image: redis:7-alpine
@@ -58,11 +58,12 @@ jobs:
       - name: Run tests
         working-directory: ./backend
         env:
-          DATABASE_URL: postgresql+asyncpg://test_user:test_password@localhost:5432/materialhub_test
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5433/materialhub_staging
           RATE_LIMIT_STORAGE_URL: redis://localhost:6379/0
           ENVIRONMENT: testing
           SECRET_KEY: test-secret-key-for-ci
         run: |
+          alembic upgrade head
           pytest tests/ -v --cov=app --cov-report=xml
 
       - name: Upload coverage
